@@ -3762,7 +3762,7 @@ mod tests {
             let get_params = |text: Substr| ShapeParams {
                 text,
                 fonts: font_family.fonts().into(),
-                direction: Direction::Ltr,
+                direction: crate::text::shaper::BaseDirection::Ltr,
                 letter_spacing: Ems(0.0),
                 word_spacing: Ems(0.0),
                 features: Rc::new(Vec::new()),
