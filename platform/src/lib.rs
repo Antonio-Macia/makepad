@@ -276,7 +276,7 @@ pub use {
         audio::*,
         component::{ComponentInfo, ComponentRegistries, ComponentRegistry},
         cursor::MouseCursor,
-        cx::{Cx, CxMemoryReport, CxRef, GpuBackend, LinuxWindowParams, OsType},
+        cx::{Cx, CxMemoryReport, CxRef, GpuBackend, LinuxWindowParams, OsType, ReadingDirection},
         ar::{ArCaps, ArConfig, ArFrameEvent, ArHit, ArSessionState, ArStateEvent, ArTracking, ArTrackingReason, ThermalState},
         cx_api::{ CxOsApi, CxOsOp, CxThreadPriority, HapticFeedback, OpenUrlInPlace, ScreenEdges, XrDisplayKind},
         display_context::{DisplayContext, NativeAppearance, ScreenOrientation, SystemBarAppearance},
