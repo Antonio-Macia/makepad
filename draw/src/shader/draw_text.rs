@@ -847,6 +847,31 @@ impl DrawText {
         })
     }
 
+    /// La alineación horizontal del texto, volteada si la interfaz se lee de
+    /// derecha a izquierda.
+    ///
+    /// Sin esto, un `Label` a `width: Fill` deja el árabe pegado al borde
+    /// IZQUIERDO aunque las palabras estén perfectamente compuestas: el párrafo
+    /// se lee bien y la pantalla se lee mal. Es la mitad del RTL que no se ve
+    /// hasta que el texto tiene sitio de sobra.
+    ///
+    /// Se voltea la fracción (0 ↔ 1), igual que hace el turtle con `align.x`; el
+    /// 0.5 del centro se queda donde está. Respeta `Layout::mirror`, así que un
+    /// bloque marcado para no voltearse —código, una hora, un logotipo—
+    /// conserva su alineación física.
+    ///
+    /// ⚠ Hay DOS rutas de dibujado de texto y las dos la necesitan: la que
+    /// recibe el `align` por parámetro (la de un `Label`) y la que lo toma de
+    /// `self.layout_align`. Arreglar solo una deja el fallo vivo en la mitad de
+    /// los casos, y fue exactamente lo que pasó al primer intento.
+    fn align_leido(cx: &Cx2d, align: Align) -> Align {
+        if cx.cx.reading_direction.is_rtl() && cx.turtle().layout().mirror {
+            Align { x: 1.0 - align.x, ..align }
+        } else {
+            align
+        }
+    }
+
     pub fn draw_walk(&mut self, cx: &mut Cx2d, walk: Walk, align: Align, text: &str) -> Rect {
         self.draw_walk_keep(cx, walk, align, text).0
     }
@@ -899,6 +924,9 @@ impl DrawText {
             max_width_in_lpxs =
                 self.fit_layout_width_for_walk(cx, walk, ellipsis_width_in_lpxs);
         }
+        // En una interfaz de derecha a izquierda se voltea la alineación propia del
+        // texto (ver `align_leido`).
+        let align = Self::align_leido(cx, align);
         let laid = self.layout(cx, 0.0, 0.0, max_width_in_lpxs, wrap, align, text);
         let laid = match restyle {
             Some(restyle) => restyle(&laid).map(Rc::new).unwrap_or(laid),
@@ -1116,6 +1144,11 @@ impl DrawText {
         let first_row_indent_in_lpxs = turtle_pos.x as f32 - turtle_rect.pos.x as f32;
         let row_height = self.resumable_first_row_min_spacing(cx);
         let wrap = matches!(cx.turtle().layout().flow, Flow::Right { wrap: true, .. });
+        // Se calcula ANTES de prestar `cx` a `self.layout(...)`. En una interfaz
+        // de derecha a izquierda, un texto alineado «al inicio» empieza por la
+        // DERECHA (ver `align_leido`); `layout_align` es una alineación
+        // declarada a propósito en el DSL, así que se voltea siempre.
+        let align_texto = Self::align_leido(cx, self.layout_align);
 
         // ── Text layout ──
         self.layout(
@@ -1124,7 +1157,7 @@ impl DrawText {
             row_height,
             Self::get_max_width_in_lpxs(turtle_rect.size.x),
             wrap,
-            self.layout_align,
+            align_texto,
             text_str,
         )
     }
@@ -2816,6 +2849,44 @@ mod tests {
     #[test]
     fn draw_text_size_stays_16_byte_aligned() {
         assert_eq!(std::mem::size_of::<DrawText>() % 16, 0);
+    }
+
+    /// Monta una tortuga raíz con la dirección de lectura y el `mirror` dados y
+    /// le da al test el `Cx2d`, que es lo que mira `align_leido`.
+    fn with_reading(rtl: bool, mirror: bool, test: impl FnOnce(&Cx2d)) {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        if rtl {
+            cx.reading_direction = crate::makepad_platform::ReadingDirection::Rtl;
+        }
+        let event = DrawEvent::default();
+        let mut draw = CxDraw::new(&mut cx, &event);
+        let mut cx = Cx2d::new(&mut draw);
+        cx.begin_root_turtle(dvec2(100.0, 20.0), Layout { mirror, ..Layout::default() });
+        test(&cx);
+        cx.end_turtle();
+    }
+
+    /// La alineación del propio texto se voltea (0 <-> 1) sólo en una interfaz
+    /// de derecha a izquierda cuyo bloque se espeja; el centro se queda.
+    ///
+    /// MUTACIÓN: devolver `align` sin voltear en la rama RTL de `align_leido`
+    /// pone rojos los dos primeros casos.
+    #[test]
+    fn the_texts_own_alignment_flips_only_in_a_mirrored_rtl_block() {
+        use crate::turtle::Align;
+        let start = Align { x: 0.0, y: 0.25 };
+        with_reading(true, true, |cx| {
+            let flipped = DrawText::align_leido(cx, start);
+            assert_eq!((flipped.x, flipped.y), (1.0, 0.25), "start pasa al borde derecho y y no cambia");
+            assert_eq!(DrawText::align_leido(cx, Align { x: 1.0, y: 0.0 }).x, 0.0);
+            assert_eq!(DrawText::align_leido(cx, Align { x: 0.5, y: 0.0 }).x, 0.5, "el centro se queda");
+        });
+        with_reading(false, true, |cx| {
+            assert_eq!(DrawText::align_leido(cx, start).x, 0.0, "LTR no cambia");
+        });
+        with_reading(true, false, |cx| {
+            assert_eq!(DrawText::align_leido(cx, start).x, 0.0, "mirror:false conserva la alineación física");
+        });
     }
 
     #[test]
