@@ -1025,8 +1025,27 @@ impl ScrollBar {
             return;
         }
 
-        match event.hits(cx, scroll_area) {
-            Hit::FingerDown(fe) if fe.is_primary_hit() => {
+        // A TOUCH press that a control inside the box already took (a row
+        // button) is still this box's to drag: `hits` alone skips a touch
+        // another widget marked handled, so a finger landing on a row never
+        // scrolled the page. The overload co-captures it; the control keeps
+        // its press until the drag claims the finger past the slop
+        // (`claim_finger_gesture`), which cancels the control's capture, so a
+        // tap is still a tap and a drag never clicks. The mouse keeps the old
+        // rule: a press a child took never drags the box.
+        //
+        // What the overload must NOT take is a drag the control declared its
+        // own: a slider, a knob or a text selection calls
+        // `claim_finger_drag` on its `FingerDown`, which reaches it before
+        // this (children first), so a press it claimed never starts a drag
+        // here. Without this guard a vertical drag on a knob inside a page
+        // scrolled the page and cancelled the knob - the `handled` flag the
+        // overload skips was all that protected it.
+        match event.hits_with_capture_overload(cx, scroll_area, touch_event) {
+            Hit::FingerDown(fe)
+                if fe.is_primary_hit()
+                    && !(touch_event && cx.fingers.is_drag_claimed(fe.digit_id)) =>
+            {
                 let abs = match self.axis {
                     ScrollAxis::Horizontal => fe.abs.x,
                     ScrollAxis::Vertical => fe.abs.y,
@@ -1549,6 +1568,7 @@ mod pointer_capture_tests {
                         height: 200.
                         flow: Down
                         inner := Button{width: 100. height: 40. text: "inner"}
+                        slider := Slider{width: 200. height: 40.}
                         tall := View{width: Fill height: 1000.}
                     }
                     grab := Button{width: 100. height: 40. text: "grab"}
@@ -1781,6 +1801,111 @@ mod pointer_capture_tests {
         );
         drag(&mut cx, &root, dvec2(50.0, 150.0), dvec2(50.0, 90.0));
         assert_eq!(scroll_y(&page), 60.0, "so the drag still scrolls");
+    }
+
+    fn touch_at(abs: Vec2d, state: TouchState, time: f64) -> Event {
+        Event::TouchUpdate(TouchUpdateEvent {
+            time,
+            window_id: WINDOW,
+            modifiers: KeyModifiers::default(),
+            touches: vec![TouchPoint {
+                state,
+                abs,
+                time,
+                uid: 7,
+                rotation_angle: 0.0,
+                force: 1.0,
+                radius: dvec2(1.0, 1.0),
+                handled: Cell::new(Area::Empty),
+                sweep_lock: Cell::new(Area::Empty),
+            }],
+        })
+    }
+
+    fn touch_drag(cx: &mut Cx, root: &WidgetRef, from: Vec2d, to: Vec2d) {
+        send(cx, root, touch_at(from, TouchState::Start, 0.0));
+        let steps = 6;
+        for i in 1..=steps {
+            let p = from + (to - from) * (i as f64 / steps as f64);
+            send(cx, root, touch_at(p, TouchState::Move, 0.01 * i as f64));
+        }
+        send(cx, root, touch_at(to, TouchState::Stop, 0.1));
+    }
+
+    #[test]
+    fn v43_control_touch_drag_on_bare_content_scrolls() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (root, page, _grab) = start(&mut cx);
+        touch_drag(&mut cx, &root, dvec2(50.0, 150.0), dvec2(50.0, 90.0));
+        eprintln!("V43 control scroll_y = {}", scroll_y(&page));
+        assert!(scroll_y(&page) > 0.0, "bare content touch drag scrolls");
+    }
+
+    /// Órbitas v43 (Poco F7): a list row is a `Button`, and a finger that
+    /// landed on a row never scrolled the page. MUTACIÓN (2026-11-10): with
+    /// `hits` instead of `hits_with_capture_overload` this and the no-click
+    /// test below go red (`scroll_y` = 0).
+    #[test]
+    fn v43_touch_drag_that_starts_on_a_button_scrolls() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (root, page, _grab) = start(&mut cx);
+        let inner = root.widget(&cx, ids!(inner));
+        let on_inner = middle(&cx, &inner);
+        touch_drag(&mut cx, &root, on_inner, on_inner - dvec2(0.0, 60.0));
+        eprintln!("V43 on-button scroll_y = {}", scroll_y(&page));
+        assert!(scroll_y(&page) > 0.0, "touch drag starting on a button scrolls");
+    }
+
+    fn clicked_in(cx: &mut Cx, root: &WidgetRef, event: Event, button: &WidgetRef) -> bool {
+        let actions = cx.capture_actions(|cx| root.handle_event(cx, &event, &mut Scope::empty()));
+        actions.iter().filter_map(|a| a.as_widget_action()).any(|a| {
+            a.widget_uid == button.widget_uid()
+                && matches!(a.cast::<ButtonAction>(), ButtonAction::Clicked(_))
+        })
+    }
+
+    #[test]
+    fn v43_a_drag_that_starts_on_a_button_does_not_click_it() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (root, page, _grab) = start(&mut cx);
+        let inner = root.widget(&cx, ids!(inner));
+        let from = middle(&cx, &inner);
+        let to = from - dvec2(0.0, 60.0);
+        let mut clicked = clicked_in(&mut cx, &root, touch_at(from, TouchState::Start, 0.0), &inner);
+        for i in 1..=6 {
+            let p = from + (to - from) * (i as f64 / 6.0);
+            clicked |= clicked_in(&mut cx, &root, touch_at(p, TouchState::Move, 0.01 * i as f64), &inner);
+        }
+        clicked |= clicked_in(&mut cx, &root, touch_at(to, TouchState::Stop, 0.1), &inner);
+        assert!(scroll_y(&page) > 0.0, "it scrolled");
+        assert!(!clicked, "and the button did not click");
+    }
+
+    #[test]
+    fn v43_a_tap_on_a_button_inside_the_box_still_clicks() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (root, page, _grab) = start(&mut cx);
+        let inner = root.widget(&cx, ids!(inner));
+        let at = middle(&cx, &inner);
+        let mut clicked = clicked_in(&mut cx, &root, touch_at(at, TouchState::Start, 0.0), &inner);
+        clicked |= clicked_in(&mut cx, &root, touch_at(at, TouchState::Stop, 0.05), &inner);
+        assert_eq!(scroll_y(&page), 0.0, "a tap does not scroll");
+        assert!(clicked, "a tap on the button clicks it");
+    }
+
+    /// The other half of the overload: a control that says its drag is its
+    /// own (`claim_finger_drag`, as `Slider` does on its press) keeps it. A
+    /// vertical touch drag that starts on the slider must not scroll the box.
+    /// MUTACIÓN (2026-11-10): with the `is_drag_claimed` guard removed from
+    /// `handle_touch_based_drag` this goes red (`scroll_y` > 0); with it, 0.
+    #[test]
+    fn v43_a_touch_drag_a_control_claimed_does_not_scroll() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (root, page, _grab) = start(&mut cx);
+        let slider = root.widget(&cx, ids!(slider));
+        let on_slider = middle(&cx, &slider);
+        touch_drag(&mut cx, &root, on_slider, on_slider - dvec2(0.0, 60.0));
+        assert_eq!(scroll_y(&page), 0.0, "the slider's claimed drag stays the slider's");
     }
 
     /// `catch_fling_on_press` is the box's other press-driven gesture: a press

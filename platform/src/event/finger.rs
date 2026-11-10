@@ -770,6 +770,16 @@ impl CxFingers {
         }
     }
 
+    /// Whether a widget claimed the drag of `digit_id` with
+    /// [`Cx::claim_finger_drag`] (a slider, a text selection, a knob). Only
+    /// the explicit claim: unlike [`Self::is_touch_drag_claimed`] it does not
+    /// count a scroller that owns the gesture, so a container co-capturing a
+    /// press (`capture_overload`) can ask "did the control under the finger
+    /// say its drag is its own?" before turning that drag into a scroll.
+    pub fn is_drag_claimed(&self, digit_id: DigitId) -> bool {
+        self.drag_claims.contains(&digit_id)
+    }
+
     /// Whether a widget claimed the drag of the touch with the given uid (see [`Cx::claim_finger_drag`])
     /// or already owns its gesture (see [`Cx::claim_finger_gesture`]), so a container shouldn't make it its own gesture.
     pub fn is_touch_drag_claimed(&self, uid: u64) -> bool {
