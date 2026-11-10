@@ -9,8 +9,6 @@ use std::collections::HashMap;
 use std::fs::File;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::Read;
-#[cfg(target_arch = "wasm32")]
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
@@ -687,6 +685,56 @@ impl Cx {
 mod tests {
     use super::{font_policy_declares_path, web_resource_base_path};
 
+    /// Carta de Órbitas (10-11-2026): un wasm compilado en WINDOWS hornea
+    /// manifiestos `W:\...`, y sus recursos salían `crate_resource_unmapped`.
+    /// MUTACIÓN (2026-11-10): quitando el paso de `\` a `/` de
+    /// `normalize_abs_slashes` Y de `normalize_dependency_file_path` cae éste
+    /// y el de Unix sigue verde. Quitándolo sólo del primero NO cae: el
+    /// segundo ya lo hace, y lo que de verdad arregla es no usar `Path`.
+    #[test]
+    fn a_manifest_baked_in_on_windows_maps_its_resources() {
+        use super::{join_manifest_path, resolve_dependency_path_from_manifests};
+        use std::collections::HashMap;
+        let app = r"W:\proyectos\orbita\clientes\orbitas-ui-makepad";
+        let abs = join_manifest_path(app, "resources/logo-96.png");
+        assert_eq!(abs, "W:/proyectos/orbita/clientes/orbitas-ui-makepad/resources/logo-96.png");
+        assert_eq!(
+            resolve_dependency_path_from_manifests(&abs, Some("orbitas_ui_makepad"), Some(app), &HashMap::new()).as_deref(),
+            Some("orbitas_ui_makepad/resources/logo-96.png")
+        );
+        // `self:../widgets/...` from `draw`: the `..` must climb out of the
+        // manifest, not swallow it, and the longest manifest wins.
+        let draw = r"W:\herramientas\cargo\git\checkouts\makepad\c4d222a\draw";
+        let widgets = r"W:\herramientas\cargo\git\checkouts\makepad\c4d222a\widgets";
+        let abs = join_manifest_path(draw, "../widgets/resources/IBMPlexSans-Text.ttf");
+        let mut m = HashMap::new();
+        m.insert("makepad_widgets".to_string(), widgets.to_string());
+        m.insert("makepad_draw".to_string(), draw.to_string());
+        assert_eq!(
+            resolve_dependency_path_from_manifests(&abs, Some("makepad_draw"), Some(draw), &m).as_deref(),
+            Some("makepad_widgets/resources/IBMPlexSans-Text.ttf")
+        );
+    }
+
+    #[test]
+    fn a_unix_manifest_still_maps_and_a_sibling_prefix_does_not_count() {
+        use super::{join_manifest_path, resolve_dependency_path_from_manifests};
+        use std::collections::HashMap;
+        let abs = join_manifest_path("/home/a/app", "./resources/../resources/x.png");
+        assert_eq!(abs, "/home/a/app/resources/x.png");
+        assert_eq!(
+            resolve_dependency_path_from_manifests(&abs, Some("app"), Some("/home/a/app"), &HashMap::new()).as_deref(),
+            Some("app/resources/x.png")
+        );
+        // `/home/a/app2/...` is NOT inside `/home/a/app`.
+        assert_eq!(
+            resolve_dependency_path_from_manifests("/home/a/app2/x.png", Some("app"), Some("/home/a/app"), &HashMap::new()),
+            None
+        );
+        // `..` above the root: no folding, the raw text as before.
+        assert_eq!(join_manifest_path("/a", "../../x"), "/a/../../x");
+    }
+
     #[test]
     fn heap_local_resource_handles_do_not_alias_font_bytes_or_http_responses() {
         use super::*;
@@ -865,38 +913,40 @@ fn normalize_dependency_file_path(path: &str) -> Option<String> {
     Some(stack.join("/"))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn normalize_path(path: &Path) -> Option<PathBuf> {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            std::path::Component::Prefix(prefix) => out.push(prefix.as_os_str()),
-            std::path::Component::RootDir => out.push(comp.as_os_str()),
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                if !out.pop() {
-                    return None;
-                }
-            }
-            std::path::Component::Normal(part) => out.push(part),
-        }
-    }
-    Some(out)
+/// An absolute path as `/`-separated text with `.` and `..` folded, keeping
+/// its root (`/` or a drive like `W:/`); `None` if `..` climbs above it.
+///
+/// Why text and not `std::path::Path`: on wasm32 `Path` has Unix semantics,
+/// so a manifest dir baked in on WINDOWS (`CARGO_MANIFEST_DIR` =
+/// `W:\proyectos\app`) was ONE `Normal` component there. `join("../x")`
+/// popped the whole manifest and `strip_prefix` never matched, so every
+/// resource of a wasm built on Windows came out `crate_resource_unmapped`
+/// and 404'd (`/makepad_widgets/W:/...`). Working on slashes from the start
+/// gives the same answer whatever OS baked the path in, and lets the host
+/// tests run the exact code wasm runs.
+#[cfg(any(target_arch = "wasm32", test))]
+fn normalize_abs_slashes(path: &str) -> Option<String> {
+    let p = path.replace('\\', "/");
+    let b = p.as_bytes();
+    let (root, rest) = if p.starts_with('/') {
+        ("/".to_string(), &p[1..])
+    } else if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
+        (format!("{}/", &p[..2]), &p[2..])
+    } else {
+        (String::new(), &p[..])
+    };
+    let rel = normalize_dependency_file_path(rest)?;
+    Some(format!("{}{}", root, rel))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn normalize_manifest_relative_path(path: &Path) -> Option<String> {
-    normalize_dependency_file_path(&path.to_string_lossy().replace('\\', "/"))
-}
-
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 fn resolve_dependency_path_from_manifests(
     abs_path: &str,
     default_crate_name: Option<&str>,
     default_manifest_path: Option<&str>,
     manifests: &HashMap<String, String>,
 ) -> Option<String> {
-    let abs_norm = normalize_path(Path::new(abs_path))?;
+    let abs_norm = normalize_abs_slashes(abs_path)?;
     let mut best: Option<(usize, String)> = None;
 
     let mut candidates = Vec::<(String, String)>::new();
@@ -908,17 +958,23 @@ fn resolve_dependency_path_from_manifests(
     }
 
     for (crate_name, manifest_path) in candidates {
-        let Some(manifest_norm) = normalize_path(Path::new(&manifest_path)) else {
+        let Some(manifest_norm) = normalize_abs_slashes(&manifest_path) else {
             continue;
         };
-        let Ok(rel) = abs_norm.strip_prefix(&manifest_norm) else {
+        // A prefix only counts on a component boundary: `/a/bc` is not
+        // inside `/a/b`.
+        let base = manifest_norm.trim_end_matches('/');
+        let Some(rest) = abs_norm.strip_prefix(base) else {
             continue;
         };
-        let Some(rel_norm) = normalize_manifest_relative_path(rel) else {
+        if !(rest.is_empty() || rest.starts_with('/')) {
+            continue;
+        }
+        let Some(rel_norm) = normalize_dependency_file_path(rest) else {
             continue;
         };
         let dep_path = format!("{}/{}", crate_name, rel_norm);
-        let manifest_len = manifest_norm.to_string_lossy().len();
+        let manifest_len = manifest_norm.len();
         match &best {
             Some((best_len, _)) if *best_len >= manifest_len => {}
             _ => best = Some((manifest_len, dep_path)),
@@ -926,6 +982,14 @@ fn resolve_dependency_path_from_manifests(
     }
 
     best.map(|(_, dep_path)| dep_path)
+}
+
+/// `manifest` + `/` + `file_path`, folded (see [`normalize_abs_slashes`]); if
+/// `..` climbs above the root, the unfolded text with `/`, as before.
+#[cfg(any(target_arch = "wasm32", test))]
+fn join_manifest_path(manifest: &str, file_path: &str) -> String {
+    let joined = format!("{}/{}", manifest, file_path);
+    normalize_abs_slashes(&joined).unwrap_or_else(|| joined.replace('\\', "/"))
 }
 
 // ---------------------------------------------------------------------------
@@ -950,14 +1014,7 @@ fn resolve_crate_resource_paths(
             ScriptSource::Mod(script_mod) => script_mod,
             _ => return None,
         };
-        let abs_path = normalize_path(&Path::new(&script_mod.cargo_manifest_path).join(file_path))
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|| {
-                let mut fallback = script_mod.cargo_manifest_path.clone();
-                fallback.push('/');
-                fallback.push_str(file_path);
-                fallback
-            });
+        let abs_path = join_manifest_path(&script_mod.cargo_manifest_path, file_path);
         let crate_name = script_mod
             .module_path
             .split("::")
@@ -972,14 +1029,7 @@ fn resolve_crate_resource_paths(
     } else {
         let crate_name = crate_part.replace('-', "_");
         let manifest_path = manifests.get(&crate_name)?.clone();
-        let abs_path = normalize_path(&Path::new(&manifest_path).join(file_path))
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|| {
-                let mut fallback = manifest_path.clone();
-                fallback.push('/');
-                fallback.push_str(file_path);
-                fallback
-            });
+        let abs_path = join_manifest_path(&manifest_path, file_path);
         (abs_path, Some(crate_name), Some(manifest_path))
     };
 
