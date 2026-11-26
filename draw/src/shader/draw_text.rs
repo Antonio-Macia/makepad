@@ -490,43 +490,48 @@ fn register_draw_text_slug(vm: &mut ScriptVm) {
                 let sample = self.pos
                 let px_x = max(abs(dFdx(sample.x)) + abs(dFdy(sample.x)), 0.00001)
                 let px_y = max(abs(dFdx(sample.y)) + abs(dFdy(sample.y)), 0.00001)
-                let alpha_base = if self.aa_4x4 > 0.5 {
-                    let x0 = px_x * 0.125
-                    let x1 = px_x * 0.375
-                    let y0 = px_y * 0.125
-                    let y1 = px_y * 0.375
-                    let a0 = self.alpha_at(sample + vec2(-x1, -y1), px_x, px_y)
-                    let a1 = self.alpha_at(sample + vec2(-x0, -y1), px_x, px_y)
-                    let a2 = self.alpha_at(sample + vec2( x0, -y1), px_x, px_y)
-                    let a3 = self.alpha_at(sample + vec2( x1, -y1), px_x, px_y)
-                    let a4 = self.alpha_at(sample + vec2(-x1, -y0), px_x, px_y)
-                    let a5 = self.alpha_at(sample + vec2(-x0, -y0), px_x, px_y)
-                    let a6 = self.alpha_at(sample + vec2( x0, -y0), px_x, px_y)
-                    let a7 = self.alpha_at(sample + vec2( x1, -y0), px_x, px_y)
-                    let a8 = self.alpha_at(sample + vec2(-x1,  y0), px_x, px_y)
-                    let a9 = self.alpha_at(sample + vec2(-x0,  y0), px_x, px_y)
-                    let a10 = self.alpha_at(sample + vec2( x0,  y0), px_x, px_y)
-                    let a11 = self.alpha_at(sample + vec2( x1,  y0), px_x, px_y)
-                    let a12 = self.alpha_at(sample + vec2(-x1,  y1), px_x, px_y)
-                    let a13 = self.alpha_at(sample + vec2(-x0,  y1), px_x, px_y)
-                    let a14 = self.alpha_at(sample + vec2( x0,  y1), px_x, px_y)
-                    let a15 = self.alpha_at(sample + vec2( x1,  y1), px_x, px_y)
-                    clamp(
-                        (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15)
-                            * 0.0625,
-                        0.0,
-                        1.0
-                    )
+                // One `alpha_at` call site, looped over the supersample grid
+                // (1x1, 2x2 or 4x4), instead of 21 spelled-out calls. Every call
+                // site gets the whole band scan (two data-dependent loops with
+                // texture reads) inlined, and ANGLE's D3D11 backend (Chrome/Edge
+                // on Windows) took ~33 s to compile the fragment shader with 21
+                // copies of it; with one copy it takes ~0.4 s. Same samples, same
+                // order, same sum: the offsets (-0.375, -0.125, 0.125, 0.375 for
+                // 4x4; -0.25, 0.25 for 2x2; 0 for 1x1) and the weights are exact
+                // in binary floating point.
+                let grid = if self.aa_4x4 > 0.5 {
+                    4.0
                 } else if self.aa_2x2 > 0.5 {
-                    let offset = vec2(px_x * 0.25, px_y * 0.25)
-                    let a0 = self.alpha_at(sample + vec2(-offset.x, -offset.y), px_x, px_y)
-                    let a1 = self.alpha_at(sample + vec2(offset.x, -offset.y), px_x, px_y)
-                    let a2 = self.alpha_at(sample + vec2(-offset.x, offset.y), px_x, px_y)
-                    let a3 = self.alpha_at(sample + vec2(offset.x, offset.y), px_x, px_y)
-                    clamp((a0 + a1 + a2 + a3) * 0.25, 0.0, 1.0)
+                    2.0
                 } else {
-                    self.alpha_at(sample, px_x, px_y)
+                    1.0
                 }
+                // Spelled out rather than `1.0 / grid`: not every GPU divides exactly.
+                let inv_grid = if grid > 3.0 {
+                    0.25
+                } else if grid > 1.5 {
+                    0.5
+                } else {
+                    1.0
+                }
+                let norm = inv_grid * inv_grid
+                let count = grid * grid
+                var acc = 0.0
+                var k = 0.0
+                loop {
+                    if k >= count { break }
+
+                    let iy = floor(k * inv_grid)
+                    let ix = k - iy * grid
+                    let offset = vec2(
+                        px_x * ((ix + 0.5) * inv_grid - 0.5),
+                        px_y * ((iy + 0.5) * inv_grid - 0.5)
+                    )
+                    acc = acc + self.alpha_at(sample + offset, px_x, px_y)
+
+                    k = k + 1.0
+                }
+                let alpha_base = clamp(acc * norm, 0.0, 1.0)
                 let darken = clamp(max(px_x, px_y) * self.stem_darken, 0.0, self.stem_darken_max)
                 let edge_weight = clamp(1.0 - abs(alpha_base * 2.0 - 1.0), 0.0, 1.0)
                 let alpha = clamp(alpha_base + darken * edge_weight, 0.0, 1.0)
@@ -1185,43 +1190,48 @@ script_mod! {
             let sample = self.pos
             let px_x = max(abs(dFdx(sample.x)) + abs(dFdy(sample.x)), 0.00001)
             let px_y = max(abs(dFdx(sample.y)) + abs(dFdy(sample.y)), 0.00001)
-            let alpha_base = if self.aa_4x4 > 0.5 {
-                let x0 = px_x * 0.125
-                let x1 = px_x * 0.375
-                let y0 = px_y * 0.125
-                let y1 = px_y * 0.375
-                let a0 = self.alpha_at(sample + vec2(-x1, -y1), px_x, px_y)
-                let a1 = self.alpha_at(sample + vec2(-x0, -y1), px_x, px_y)
-                let a2 = self.alpha_at(sample + vec2( x0, -y1), px_x, px_y)
-                let a3 = self.alpha_at(sample + vec2( x1, -y1), px_x, px_y)
-                let a4 = self.alpha_at(sample + vec2(-x1, -y0), px_x, px_y)
-                let a5 = self.alpha_at(sample + vec2(-x0, -y0), px_x, px_y)
-                let a6 = self.alpha_at(sample + vec2( x0, -y0), px_x, px_y)
-                let a7 = self.alpha_at(sample + vec2( x1, -y0), px_x, px_y)
-                let a8 = self.alpha_at(sample + vec2(-x1,  y0), px_x, px_y)
-                let a9 = self.alpha_at(sample + vec2(-x0,  y0), px_x, px_y)
-                let a10 = self.alpha_at(sample + vec2( x0,  y0), px_x, px_y)
-                let a11 = self.alpha_at(sample + vec2( x1,  y0), px_x, px_y)
-                let a12 = self.alpha_at(sample + vec2(-x1,  y1), px_x, px_y)
-                let a13 = self.alpha_at(sample + vec2(-x0,  y1), px_x, px_y)
-                let a14 = self.alpha_at(sample + vec2( x0,  y1), px_x, px_y)
-                let a15 = self.alpha_at(sample + vec2( x1,  y1), px_x, px_y)
-                clamp(
-                    (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15)
-                        * 0.0625,
-                    0.0,
-                    1.0
-                )
+            // One `alpha_at` call site, looped over the supersample grid
+            // (1x1, 2x2 or 4x4), instead of 21 spelled-out calls. Every call
+            // site gets the whole band scan (two data-dependent loops with
+            // texture reads) inlined, and ANGLE's D3D11 backend (Chrome/Edge
+            // on Windows) took ~33 s to compile the fragment shader with 21
+            // copies of it; with one copy it takes ~0.4 s. Same samples, same
+            // order, same sum: the offsets (-0.375, -0.125, 0.125, 0.375 for
+            // 4x4; -0.25, 0.25 for 2x2; 0 for 1x1) and the weights are exact
+            // in binary floating point.
+            let grid = if self.aa_4x4 > 0.5 {
+                4.0
             } else if self.aa_2x2 > 0.5 {
-                let offset = vec2(px_x * 0.25, px_y * 0.25)
-                let a0 = self.alpha_at(sample + vec2(-offset.x, -offset.y), px_x, px_y)
-                let a1 = self.alpha_at(sample + vec2(offset.x, -offset.y), px_x, px_y)
-                let a2 = self.alpha_at(sample + vec2(-offset.x, offset.y), px_x, px_y)
-                let a3 = self.alpha_at(sample + vec2(offset.x, offset.y), px_x, px_y)
-                clamp((a0 + a1 + a2 + a3) * 0.25, 0.0, 1.0)
+                2.0
             } else {
-                self.alpha_at(sample, px_x, px_y)
+                1.0
             }
+            // Spelled out rather than `1.0 / grid`: not every GPU divides exactly.
+            let inv_grid = if grid > 3.0 {
+                0.25
+            } else if grid > 1.5 {
+                0.5
+            } else {
+                1.0
+            }
+            let norm = inv_grid * inv_grid
+            let count = grid * grid
+            var acc = 0.0
+            var k = 0.0
+            loop {
+                if k >= count { break }
+
+                let iy = floor(k * inv_grid)
+                let ix = k - iy * grid
+                let offset = vec2(
+                    px_x * ((ix + 0.5) * inv_grid - 0.5),
+                    px_y * ((iy + 0.5) * inv_grid - 0.5)
+                )
+                acc = acc + self.alpha_at(sample + offset, px_x, px_y)
+
+                k = k + 1.0
+            }
+            let alpha_base = clamp(acc * norm, 0.0, 1.0)
             let darken = clamp(max(px_x, px_y) * self.stem_darken, 0.0, self.stem_darken_max)
             let edge_weight = clamp(1.0 - abs(alpha_base * 2.0 - 1.0), 0.0, 1.0)
             let alpha = clamp(alpha_base + darken * edge_weight, 0.0, 1.0)
