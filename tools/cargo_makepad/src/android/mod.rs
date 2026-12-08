@@ -444,10 +444,10 @@ impl HostOs {
 
     fn default_path(&self) -> &'static str {
         match self {
-            Self::WindowsX64 => "android_33_windows_x64",
-            Self::MacosX64 => "android_33_macos_x64",
-            Self::MacosAarch64 => "android_33_macos_aarch64",
-            Self::LinuxX64 => "android_33_linux_x64",
+            Self::WindowsX64 => "android_34_windows_x64",
+            Self::MacosX64 => "android_34_macos_x64",
+            Self::MacosAarch64 => "android_34_macos_aarch64",
+            Self::LinuxX64 => "android_34_linux_x64",
             Self::Unsupported => panic!(),
         }
     }
@@ -731,7 +731,7 @@ pub fn handle_android(mut args: &[String]) -> Result<(), String> {
     let mut version_name: Option<String> = None;
     let mut min_sdk_version: Option<usize> = None;
 
-    let urls = sdk::ANDROID_SDK_URLS_33;
+    let urls = sdk::ANDROID_SDK_URLS_34;
 
     // pull out options
     for i in 0..args.len() {
