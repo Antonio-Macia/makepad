@@ -306,10 +306,10 @@ impl HostOs {
 
     fn default_path(&self) -> &'static str {
         match self {
-            Self::WindowsX64 => "android_33_windows_x64",
-            Self::MacosX64 => "android_33_macos_x64",
-            Self::MacosAarch64 => "android_33_macos_aarch64",
-            Self::LinuxX64 => "android_33_linux_x64",
+            Self::WindowsX64 => "android_34_windows_x64",
+            Self::MacosX64 => "android_34_macos_x64",
+            Self::MacosAarch64 => "android_34_macos_aarch64",
+            Self::LinuxX64 => "android_34_linux_x64",
             Self::Unsupported => panic!(),
         }
     }
@@ -688,7 +688,7 @@ pub fn handle_android(mut args: &[String]) -> Result<(), String> {
     let mut version_name: Option<String> = None;
     let mut min_sdk_version: Option<usize> = None;
 
-    let urls = sdk::ANDROID_SDK_URLS_33;
+    let urls = sdk::ANDROID_SDK_URLS_34;
 
     // pull out options
     for i in 0..args.len() {
@@ -971,12 +971,12 @@ mod tests {
 
     #[test]
     fn toolchain_path_reports_installed_versions_and_host_executables() {
-        use super::{sdk::ANDROID_SDK_URLS_33, sdk_part_lines, HostOs};
+        use super::{sdk::ANDROID_SDK_URLS_34, sdk_part_lines, HostOs};
         use std::fs;
 
         let sdk = std::env::temp_dir().join(format!("cargo-makepad-toolchain-path-{}", std::process::id()));
         fs::create_dir(&sdk).unwrap();
-        let urls = ANDROID_SDK_URLS_33;
+        let urls = ANDROID_SDK_URLS_34;
         fs::create_dir_all(sdk.join("ndk").join(urls.ndk_version_full)).unwrap();
         fs::create_dir_all(sdk.join("build-tools/other-version")).unwrap();
         fs::create_dir_all(sdk.join("platforms").join(urls.platform)).unwrap();
