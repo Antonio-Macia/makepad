@@ -436,7 +436,20 @@ class MakepadSurface
     public void surfaceCreated(SurfaceHolder holder) {
         Surface surface = holder.getSurface();
         pedirRefrescoAlto(surface);
+        // Regla 1 de T9.17k (ver MakepadActivity): una superficie de una
+        // instancia que no es la registrada no se anuncia, o le robaría el
+        // destino de dibujo a la que está delante.
+        if (!hablaSuActividad()) {
+            return;
+        }
+        MakepadActivity.sSuperficieDelNativo = this;
         MakepadNative.surfaceOnSurfaceCreated(surface);
+    }
+
+    /** ¿La actividad dueña de esta superficie es la que habla con el nativo? */
+    private boolean hablaSuActividad() {
+        Context ctx = getContext();
+        return !(ctx instanceof MakepadActivity) || ((MakepadActivity) ctx).hablaConElNativo();
     }
 
     /**
@@ -502,7 +515,25 @@ class MakepadSurface
             }
         }
         Surface surface = holder.getSurface();
+        // Regla 4 de T9.17k: sólo si el nativo tiene ESTA superficie. Si ya
+        // recibió otra después (`update_surface` soltó ésta al tomarla), el
+        // destroyed tardío del duplicado tiraría la superficie del original.
+        // En el salto a XR se conserva el camino viejo entero.
+        MakepadSurface delNativo = MakepadActivity.sSuperficieDelNativo;
+        if (delNativo != null && delNativo != this && !saltaAXr()) {
+            Log.i("Makepad", "surfaceDestroyed: native side already holds a newer surface; not forwarded");
+            return;
+        }
+        if (delNativo == this) {
+            MakepadActivity.sSuperficieDelNativo = null;
+        }
         MakepadNative.surfaceOnSurfaceDestroyed(surface);
+    }
+
+    /** ¿Su actividad está en el salto a XR? Entonces todo va por el camino viejo. */
+    private boolean saltaAXr() {
+        Context ctx = getContext();
+        return (ctx instanceof MakepadActivity) && ((MakepadActivity) ctx).estaSaltandoDeActividad();
     }
 
     @Override
@@ -511,6 +542,11 @@ class MakepadSurface
                                int width,
                                int height) {
         Surface surface = holder.getSurface();
+        // Regla 1 de T9.17k: sólo la superficie que el nativo tiene (o la del
+        // salto a XR, camino viejo).
+        if (MakepadActivity.sSuperficieDelNativo != this && !saltaAXr()) {
+            return;
+        }
         //surface.setFrameRate(120f,0);
         MakepadNative.surfaceOnSurfaceChanged(surface, width, height);
 
@@ -1097,6 +1133,62 @@ public class MakepadActivity
     static HashMap<Long, MakepadSocketStream> mActiveSocketStreams = new HashMap<>();
     private boolean mIsSwitchingActivity = false;
 
+    // ── Varias MakepadActivity vivas en el MISMO proceso (Brasa T9.17k, 08-12-2026) ──
+    //
+    // El lado nativo es UNO por proceso: un solo `Cx`, un solo bucle, una sola
+    // ventana y un solo puntero a "la actividad" (`android_entry`: la segunda
+    // actividad que nace no arranca otro bucle, sólo se registra encima con
+    // `SwitchedActivity`). Pero Android sí puede tener dos instancias vivas a la
+    // vez: un Intent que no casa con el base de la tarea (deep link,
+    // notificación, `am start -a VIEW`) apila un segundo menú encima del
+    // primero.
+    //
+    // Antes de esto, cerrar ese duplicado mandaba `Destroy` → `Event::Shutdown`
+    // + `quit = true` y apagaba el bucle que también servía al ORIGINAL, que
+    // quedaba zombi (logcat: «Receiving message from java whilst already
+    // shutdown»; medido en el S9+, Brasa
+    // `docs/evidencia/2026-12-08-t917h-singletop-onCreate/`, caso 2b).
+    //
+    // La regla, y por qué vive en Java y no en Rust: sólo Java sabe QUÉ
+    // instancia habla (los métodos de `MakepadNative` son estáticos y no la
+    // identifican), y así no cambia ninguna firma JNI.
+    //   1. Sólo la actividad registrada en el nativo (`sActividadActual`) le
+    //      habla de ciclo de vida y foco. Las demás callan.
+    //   2. Una actividad que vuelve a primer plano sin ser la actual se vuelve
+    //      a registrar en `onStart` (mismo camino que un segundo `onCreate`).
+    //   3. `Destroy` sólo llega al nativo con la ÚLTIMA viva del proceso; y lo
+    //      mismo la limpieza de red, que es estática y compartida.
+    //   4. `surfaceDestroyed` sólo pasa si esa superficie es la última que se
+    //      anunció al nativo (`sSuperficieDelNativo`): `update_surface` ya soltó
+    //      la anterior al recibir la nueva, y reenviar el destroyed tardío del
+    //      duplicado tiraría la superficie del ORIGINAL.
+    // Con UNA sola actividad (todas las apps de hoy) las cuatro reglas dejan
+    // pasar exactamente lo mismo que antes. El salto a XR
+    // (`mIsSwitchingActivity`) conserva su camino viejo entero: lo gobierna
+    // `ignore_destroy` en Rust y no se ha podido medir aquí.
+    private static int sActividadesVivas = 0;
+    private static MakepadActivity sActividadActual;
+    static MakepadSurface sSuperficieDelNativo;
+
+    /** ¿Esta instancia puede hablar al nativo? (regla 1; el salto a XR, siempre). */
+    boolean hablaConElNativo() {
+        return sActividadActual == this || mIsSwitchingActivity;
+    }
+
+    /** El salto a XR (`switchActivityClass`) conserva el comportamiento anterior. */
+    boolean estaSaltandoDeActividad() {
+        return mIsSwitchingActivity;
+    }
+
+    /** Regla 2: si el nativo tiene registrada otra instancia, se registra ésta. */
+    private void tomarElNativoSiHaceFalta() {
+        if (sActividadActual != this && !mIsSwitchingActivity) {
+            Log.i(LOG_TAG, "Re-registering activity with native side (another MakepadActivity was current)");
+            MakepadNative.activityOnCreate(this);
+            sActividadActual = this;
+        }
+    }
+
     // Desired system-bar (status/navigation bar) icon tint, set from Rust via
     // setSystemBarAppearance(). true = dark icons (for light app backgrounds).
     private boolean mSystemBarDarkIcons = false;
@@ -1402,7 +1494,11 @@ public class MakepadActivity
         restoreWarmResumeSurfaceSnapshotIfAvailable();
         updateTaskDescription();
 
+        // Regla 3 (T9.17k): se cuenta ANTES de registrar, para que un Destroy de
+        // otra instancia que llegue después ya vea a ésta viva.
+        sActividadesVivas++;
         MakepadNative.activityOnCreate(this);
+        sActividadActual = this;
         registerPhysicalKeyboardListener();
 
         // If the manifest opts in, API 33+ sends Back here instead of to onBackPressed(). On 34+ we also
@@ -1520,8 +1616,13 @@ public class MakepadActivity
     @Override
     protected void onStart() {
         super.onStart();
+        // Regla 2 (T9.17k): `onStart` es lo primero que pasa al volver a primer
+        // plano, antes de `onResume` y antes de que exista la superficie nueva.
+        tomarElNativoSiHaceFalta();
         restoreSurfaceViewForWarmResumeIfNeeded();
-        MakepadNative.activityOnStart();
+        if (hablaConElNativo()) {
+            MakepadNative.activityOnStart();
+        }
     }
 
     @Override
@@ -1529,7 +1630,9 @@ public class MakepadActivity
         super.onResume();
         restoreSurfaceViewForWarmResumeIfNeeded();
         updateTaskDescription();
-        MakepadNative.activityOnResume();
+        if (hablaConElNativo()) {
+            MakepadNative.activityOnResume();
+        }
         reportPhysicalKeyboardIfChanged();
 
         //% MAIN_ACTIVITY_ON_RESUME
@@ -1538,7 +1641,9 @@ public class MakepadActivity
     protected void onPause() {
         prepareSurfaceSnapshotOverlayForPause();
         super.onPause();
-        MakepadNative.activityOnPause();
+        if (hablaConElNativo()) {
+            MakepadNative.activityOnPause();
+        }
 
         //% MAIN_ACTIVITY_ON_PAUSE
     }
@@ -1546,7 +1651,12 @@ public class MakepadActivity
     @Override
     protected void onStop() {
         super.onStop();
-        MakepadNative.activityOnStop();
+        // El duplicado que se cierra para DESPUÉS de que el original haya
+        // vuelto: su Stop diría «la app pasó a segundo plano» con el original
+        // delante.
+        if (hablaConElNativo()) {
+            MakepadNative.activityOnStop();
+        }
     }
 
     @Override
@@ -1589,12 +1699,25 @@ public class MakepadActivity
         }
         cleanupVideoPlaybackState();
         shutdownVideoPlaybackThread();
-        if (!mIsSwitchingActivity) {
+        // Regla 3 (T9.17k): sólo la ÚLTIMA instancia viva apaga lo compartido —la
+        // red estática y el bucle nativo—. Una que muere con otra viva se va en
+        // silencio; si era la registrada, el nativo se queda con su puntero
+        // hasta que la superviviente vuelva a `onStart` y se registre (regla 2).
+        sActividadesVivas--;
+        boolean eraLaUltima = sActividadesVivas <= 0;
+        if (sActividadActual == this) {
+            sActividadActual = null;
+        }
+        if (!mIsSwitchingActivity && eraLaUltima) {
             cleanupNetworkState();
             shutdownWebSocketsThread();
         }
         super.onDestroy();
-        MakepadNative.activityOnDestroy();
+        if (eraLaUltima || mIsSwitchingActivity) {
+            MakepadNative.activityOnDestroy();
+        } else {
+            Log.i(LOG_TAG, "onDestroy: another MakepadActivity is still alive in this process; native loop kept running");
+        }
     }
 
     @Override
@@ -1631,7 +1754,9 @@ public class MakepadActivity
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        MakepadNative.activityOnWindowFocusChanged(hasFocus);
+        if (hablaConElNativo()) {
+            MakepadNative.activityOnWindowFocusChanged(hasFocus);
+        }
     }
 
     @Override
