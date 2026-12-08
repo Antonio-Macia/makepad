@@ -203,10 +203,10 @@ fn show_help() {
     println!("       --package-name='PACKAGE_NAME'             The package name");
     println!("       --app-label='APP_LABEL'                   The app name/label");
     println!(
-        "       --sdk-path=./android_33_sdk               The path to read/write the android SDK"
+        "       --sdk-path=./android_34_sdk               The path to read/write the android SDK"
     );
     println!(
-        "                                                 (defaults to ~/.makepad/android_33_<host-os>)"
+        "                                                 (defaults to ~/.makepad/android_34_<host-os>)"
     );
     println!(
         "       --full-ndk                                Install the full NDK prebuilts for the selected Host OS (default is a minimal subset)."

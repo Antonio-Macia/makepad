@@ -29,6 +29,12 @@ pub struct AndroidSDKUrls {
     pub sdk_extension: &'static str,
     pub platform: &'static str,
     pub build_tools_version: &'static str,
+    /// Top-level folder inside the build-tools zip. Google names it after the
+    /// Android *release*, not the API level nor the build-tools version:
+    /// `build-tools_r33.0.1-*.zip` unpacks to `android-13/`, `build-tools_r34-*.zip`
+    /// to `android-14/`. It used to be a literal repeated in every extraction map,
+    /// so bumping build-tools silently extracted nothing.
+    pub build_tools_zip_root: &'static str,
 
     pub platform_dl: &'static str,
     pub build_tools_macos: &'static str,
@@ -46,7 +52,7 @@ pub struct AndroidSDKUrls {
 pub const BUILD_TOOLS_DIR: &str = "build-tools";
 pub const PLATFORMS_DIR: &str = "platforms";
 
-pub const ANDROID_SDK_URLS_33: AndroidSDKUrls = AndroidSDKUrls {
+pub const ANDROID_SDK_URLS_34: AndroidSDKUrls = AndroidSDKUrls {
     // NDK clang triple targets API 26 (Android 8.0 Oreo). The compiled .so will
     // load on API 26+ devices, ~96-97% of the active Android population. The
     // NDK r28 toolchain still supports compiling for API 21+ on arm64; we pick
@@ -62,19 +68,31 @@ pub const ANDROID_SDK_URLS_33: AndroidSDKUrls = AndroidSDKUrls {
     // Store floor for new submissions. Independent of `sdk_version`: target
     // controls runtime-behavior compat, not what the binary links against.
     target_sdk_version: 35,
-    // Build-tools and platform stay at API 33 — that's our *compile* SDK, used
-    // for `android.jar` (Java compile classpath) and aapt2. Java code can call
-    // API 33 classes at compile time; runtime version checks keep older devices
-    // from actually executing those paths.
-    build_tools_version: "33.0.1",
-    sdk_extension: "ext4",
-    platform: "android-33-ext4",
+    // Build-tools and platform are our *compile* SDK: `android.jar` (Java
+    // compile classpath and the framework resource table aapt links the
+    // manifest against). Java code can call API 34 classes at compile time;
+    // runtime version checks keep older devices from executing those paths.
+    //
+    // Why 34 and not 33 (Brasa D44, 2026-12-08): with the API 33 jar, aapt
+    // rejects `android:foregroundServiceType="specialUse"` ("String types not
+    // allowed") because the `specialUse` flag value only exists in the API 34
+    // attrs. Android 14+ requires a type on every foreground service, and the
+    // only alternative that compiled (`dataSync`) dies after 6 h on Android 15.
+    // `platforms;android-34` is the plain stable package (its zip is the ext7
+    // one); build-tools 34.0.0 is the stable that pairs with it.
+    // Checked against https://dl.google.com/android/repository/repository2-3.xml
+    // on 2026-12-08: channel-0, and the SHA-1 of the windows build-tools zip
+    // and of the platform zip matched the index.
+    build_tools_version: "34.0.0",
+    build_tools_zip_root: "android-14",
+    sdk_extension: "ext7",
+    platform: "android-34",
     ndk_version_full: "28.2.13676358",
 
-    platform_dl: "https://dl.google.com/android/repository/platform-33-ext4_r01.zip",
-    build_tools_macos: "https://dl.google.com/android/repository/build-tools_r33.0.1-macosx.zip",
-    build_tools_linux: "https://dl.google.com/android/repository/build-tools_r33.0.1-linux.zip",
-    build_tools_windows: "https://dl.google.com/android/repository/build-tools_r33.0.1-windows.zip",
+    platform_dl: "https://dl.google.com/android/repository/platform-34-ext7_r03.zip",
+    build_tools_macos: "https://dl.google.com/android/repository/build-tools_r34-macosx.zip",
+    build_tools_linux: "https://dl.google.com/android/repository/build-tools_r34-linux.zip",
+    build_tools_windows: "https://dl.google.com/android/repository/build-tools_r34-windows.zip",
     platform_tools_macos:
         "https://dl.google.com/android/repository/platform-tools_r33.0.3-darwin.zip",
     platform_tools_linux:
@@ -463,6 +481,7 @@ pub fn expand_sdk(
 
     let ANDROID_PLATFORM = urls.platform;
     let ANDROID_BUILD_TOOLS_VERSION = urls.build_tools_version;
+    let BUILD_TOOLS_ZIP_ROOT = urls.build_tools_zip_root;
     let NDK_VERSION_FULL = urls.ndk_version_full;
 
     match host_os {
@@ -489,7 +508,7 @@ pub fn expand_sdk(
                 &[
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "aapt.exe",
                         ),
@@ -497,7 +516,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "aapt2.exe",
                         ),
@@ -505,7 +524,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "zipalign.exe",
                         ),
@@ -513,7 +532,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib/apksigner.jar",
                         ),
@@ -521,7 +540,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib/d8.jar",
                         ),
@@ -834,7 +853,7 @@ pub fn expand_sdk(
                 &[
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "aapt",
                         ),
@@ -842,7 +861,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "aapt2",
                         ),
@@ -850,7 +869,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "zipalign",
                         ),
@@ -858,7 +877,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib/apksigner.jar",
                         ),
@@ -866,7 +885,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib/d8.jar",
                         ),
@@ -1041,7 +1060,7 @@ pub fn expand_sdk(
                 &[
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "aapt",
                         ),
@@ -1049,7 +1068,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "aapt2",
                         ),
@@ -1057,7 +1076,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib64/libc++.so",
                         ),
@@ -1065,7 +1084,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "zipalign",
                         ),
@@ -1073,7 +1092,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib/apksigner.jar",
                         ),
@@ -1081,7 +1100,7 @@ pub fn expand_sdk(
                     ),
                     (
                         &copy_map(
-                            "android-13",
+                            BUILD_TOOLS_ZIP_ROOT,
                             &format!("{BUILD_TOOLS_DIR}/{ANDROID_BUILD_TOOLS_VERSION}"),
                             "lib/d8.jar",
                         ),
