@@ -1401,6 +1401,104 @@ export class WasmWebBrowser extends WasmBridge {
         });
     }
 
+    // F3 (puente-js) · generic bridge to JavaScript modules shipped by the app.
+    //
+    // Browser APIs that only exist in JS (WebCrypto, WebAuthn, async clipboard, Web Share)
+    // used to need one fork patch each. With this, Rust calls `cx.app_js_call(module,
+    // function, text, data)` and gets exactly one `Event::AppJsResult` back.
+    // Module contract: `export function f({text, data}) -> {text?, data?}` or a promise of it.
+    // Status: 0 ok · 1 threw/rejected · 2 module did not load · 3 no such export ·
+    // 4 invalid module path · 5 malformed answer.
+    FromWasmAppJsCall(args) {
+        // The wasm memory can grow during any await and leave this view dangling: copy and
+        // free BEFORE anything asynchronous (same rule as FromWasmStorageSet).
+        const data = this.clone_data_u8(args.data);
+        this.free_data_u8(args.data);
+        // Exactly one answer per request id, whatever the module does (throws after
+        // answering, resolves twice...). Rust also drops unknown or repeated ids.
+        let answered = false;
+        const send = (status, text, out) => {
+            if (answered) {
+                return;
+            }
+            answered = true;
+            // NEVER deliver synchronously: this method runs INSIDE do_wasm_pump (dispatch of
+            // the FromWasm messages), and pumping here would be a nested pump half way
+            // through the previous dispatch. Always a microtask, like js_wake_ui.
+            queueMicrotask(() => {
+                if (this.webgl_context_lost) {
+                    return;
+                }
+                this.to_wasm.ToWasmAppJsResult({
+                    request_id_lo: args.request_id_lo,
+                    request_id_hi: args.request_id_hi,
+                    status,
+                    text: String(text),
+                    data: out || new Uint8Array(0)
+                });
+                this.do_wasm_pump();
+            });
+        };
+        const finish = (result) => {
+            const answer = result === undefined || result === null ? {} : result;
+            const text = answer.text === undefined ? "" : answer.text;
+            if (typeof answer !== "object" || typeof text !== "string"
+                || (answer.data !== undefined && !(answer.data instanceof Uint8Array))) {
+                return send(5, "malformed answer: expected {text?: string, data?: Uint8Array}");
+            }
+            send(0, text, answer.data);
+        };
+        const call = (module) => {
+            // Reserved name: loads the module and nothing else, so a later call from a user
+            // gesture finds it loaded and runs in the same task (see below).
+            if (args.function === "precargar") {
+                return send(0, "");
+            }
+            // Only OWN exports that are functions. A module namespace has no prototype, so
+            // there is no `constructor` or `__proto__` to reach; the check makes it explicit.
+            if (!Object.prototype.hasOwnProperty.call(module, args.function)
+                || typeof module[args.function] !== "function") {
+                return send(3, "module does not export function " + args.function);
+            }
+            try {
+                const result = module[args.function]({ text: args.text, data });
+                if (result && typeof result.then === "function") {
+                    result.then(finish, error => send(1, String(error)));
+                } else {
+                    finish(result);
+                }
+            } catch (error) {
+                send(1, String(error));
+            }
+        };
+        // Closed grammar WITH a mandatory root: the app's own `app_js/` or a crate's
+        // `<crate>/resources/js/`. No `..`, no scheme, no `data:`/`blob:`, and nothing from
+        // the platform folder (web_worker.js, auto_reload.js). The app adds its own
+        // allow-list on top. Built from a string on purpose: cargo-makepad's JS minifier
+        // does not parse regex literals (a quote or `//` inside one would be eaten).
+        if (!new RegExp("^(app_js|[a-z0-9_]+/resources/js)/[a-z0-9_]+\\.js$").test(args.module)) {
+            return send(4, "invalid module path");
+        }
+        // Resolved against the PAGE, explicitly: a bare `import("./x")` inside this file
+        // resolves against ./makepad_platform/, and a module instance is unique per URL, so
+        // a different URL than the boot script's would be a second instance of the module.
+        const url = new URL(args.module, location.href);
+        if (url.origin !== location.origin) {
+            return send(4, "module is not same-origin");
+        }
+        this.app_js_modules = this.app_js_modules || new Map();
+        const loaded = this.app_js_modules.get(args.module);
+        if (loaded) {
+            // Already loaded: invoked SYNCHRONOUSLY, in the same task as the user gesture.
+            // WebAuthn, clipboard and share need user activation; one await loses it in Safari.
+            return call(loaded);
+        }
+        import(url.href).then(module => {
+            this.app_js_modules.set(args.module, module);
+            call(module);
+        }, error => send(2, String(error)));
+    }
+
     // 🔴 ESTA ES LA FUNCION QUE ABRE EL TECLADO DE UN MOVIL, y durante mucho
     // tiempo no lo hacia: solo movia el textarea de sitio.
     //
@@ -3677,44 +3775,10 @@ export class WasmWebBrowser extends WasmBridge {
         ta.setAttribute('autocorrect', 'off')
         ta.setAttribute('autocapitalize', 'off')
         ta.setAttribute('spellcheck', 'false')
-        var style = document.createElement('style')
-
-        style.innerHTML = "\n"
-            + "textarea.cx_webgl_textinput {\n"
-            + "z-index: 1000;\n"
-            + "position: absolute;\n"
-            + "opacity: 0;\n"
-            + "border-radius: 4px;\n"
-            + "color:white;\n"
-            // ⚠ 16px y no menos: Safari en iOS hace ZOOM sobre la pagina al
-            // enfocar un campo con la letra mas pequeña, y como el campo esta a
-            // opacidad 0 lo que se ve es que la interfaz da un salto de escala
-            // sola al tocar un texto. El campo es invisible, asi que el tamaño
-            // no afecta a nada mas.
-            + "font-size: 16px;\n"
-            + "background: gray;\n"
-            + "-moz-appearance: none;\n"
-            + "appearance:none;\n"
-            + "border:none;\n"
-            + "resize: none;\n"
-            + "outline: none;\n"
-            + "overflow: hidden;\n"
-            + "text-indent: 0px;\n"
-            + "padding: 0 0px;\n"
-            + "margin: 0 -1px;\n"
-            + "text-indent: 0px;\n"
-            + "-ms-user-select: text;\n"
-            + "-moz-user-select: text;\n"
-            + "-webkit-user-select: text;\n"
-            + "user-select: text;\n"
-            + "white-space: pre!important;\n"
-            + "}\n"
-            + "textarea: focus.cx_webgl_textinput {\n"
-            + "outline: 0px !important;\n"
-            + "-webkit-appearance: none;\n"
-            + "}"
-
-        document.body.appendChild(style)
+        // F4 (puente-js): the constant CSS of this textarea lives in full_canvas.css now.
+        // Injected here as a <style> it violated `style-src 'self'` on EVERY start, and
+        // the hidden textarea was left visible and misplaced. A page that does not link
+        // full_canvas.css must carry the `textarea.cx_webgl_textinput` rule itself.
         ta.style.left = -100 + 'px'
         ta.style.top = -100 + 'px'
         ta.style.height = 1 + 'px'

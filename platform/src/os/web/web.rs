@@ -410,6 +410,10 @@ impl Cx {
                     self.call_event_handler(&Event::TextInput(tw.into()));
                 }
 
+                live_id!(ToWasmAppJsResult) => {
+                    self.app_js_result(ToWasm::read_to_wasm(&mut to_wasm));
+                }
+
                 live_id!(ToWasmTextCopy) => {
                     let response = Rc::new(RefCell::new(None));
                     self.call_event_handler(&Event::TextCopy(TextClipboardEvent {
@@ -1547,6 +1551,7 @@ impl CxOsApi for Cx {
             ToWasmTextInput::to_js_code(),
             ToWasmTextCopy::to_js_code(),
             ToWasmStorageResult::to_js_code(),
+            super::web_app_js::ToWasmAppJsResult::to_js_code(),
             ToWasmRenderTextureCapture::to_js_code(),
             ToWasmGpuCompletion::to_js_code(),
             ToWasmTimerFired::to_js_code(),
@@ -1602,6 +1607,7 @@ impl CxOsApi for Cx {
             FromWasmStorageGetRange::to_js_code(),
             FromWasmStorageStat::to_js_code(),
             FromWasmStorageEstimate::to_js_code(),
+            super::web_app_js::FromWasmAppJsCall::to_js_code(),
             FromWasmShowTextIME::to_js_code(),
             FromWasmHideTextIME::to_js_code(),
             FromWasmSetVirtualFileLimits::to_js_code(),
@@ -1772,6 +1778,8 @@ pub struct CxOs {
     /// `inputmode` de un campo enfocado es justo lo que puede hacer que un
     /// teclado se cierre y se vuelva a abrir.
     pub(crate) ultimo_ime: Option<(f64, f64, TextInputConfig)>,
+    /// Pending calls to app JavaScript modules ([`Cx::app_js_call`]).
+    pub(crate) app_js: super::web_app_js::CxAppJs,
 }
 
 impl Default for CxOs {
@@ -1799,6 +1807,7 @@ impl Default for CxOs {
             readback_registered_until: 0,
             second_window_reported: false,
             ultimo_ime: None,
+            app_js: Default::default(),
         }
     }
 }
