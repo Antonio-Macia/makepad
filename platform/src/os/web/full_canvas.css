@@ -40,15 +40,18 @@
 
             /* F4 (puente-js): the hidden textarea that receives keyboard and IME input.
                Moved verbatim from the <style> that bind_keyboard (web.js) used to inject,
-               so that the page works under `style-src 'self'`. (`font-size: 6` has no unit,
-               so browsers drop it: kept as it was, a unit would change what already ships.) */
+               so that the page works under `style-src 'self'`.
+               font-size: 16px, not smaller: iOS Safari zooms the whole page into any
+               focused text field under 16px, and this textarea takes focus on every
+               tap into a text input. (Upstream wrote `font-size: 6` with no unit, which
+               browsers drop, so the field fell back to the UA default of ~13px.) */
             textarea.cx_webgl_textinput {
                 z-index: 1000;
                 position: absolute;
                 opacity: 0;
                 border-radius: 4px;
                 color:white;
-                font-size: 6;
+                font-size: 16px;
                 background: gray;
                 -moz-appearance: none;
                 appearance:none;
