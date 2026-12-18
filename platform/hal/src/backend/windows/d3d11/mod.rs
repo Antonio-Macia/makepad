@@ -103,6 +103,8 @@ pub struct D3d11 {
     over_budget: std::collections::HashSet<(u32, Id)>,
     /// windows whose native layers draw nothing (logged once)
     native_fallback: std::collections::HashSet<(u32, Id)>,
+    /// a `deep_color` window's capture was refused once (the ring is BGRA8): said once
+    deep_capture_logged: bool,
     /// the composition device was lost: the device reset in progress makes it again too
     dcomp_reset: bool,
     batch: complete::Batch,
@@ -221,6 +223,7 @@ impl D3d11 {
             segment: None,
             over_budget: Default::default(),
             native_fallback: Default::default(),
+            deep_capture_logged: false,
             dcomp_reset: false,
             batch: complete::Batch::default(),
             mailbox,

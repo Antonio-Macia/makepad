@@ -11,6 +11,7 @@ use super::device::{hr, Device};
 use super::resources::Texture;
 use crate::Layer;
 use crate::backend::windows::win32::{Key, Native, Shared, Waitable};
+use crate::types::format;
 use makepad_windows_sys::Win32::Graphics::Direct3D11::*;
 use makepad_windows_sys::Win32::Graphics::Dxgi::Common::*;
 use makepad_windows_sys::Win32::Graphics::Dxgi::*;
@@ -35,6 +36,9 @@ struct Chain {
     logged_composed: bool,
     /// premultiplied for a see-through window, opaque otherwise
     alpha: DXGI_ALPHA_MODE,
+    /// the back buffers' format: the retained image's (B8G8R8A8, or R10G10B10A2 for a
+    /// `deep_color` window), since a frame is a plain copy of that image
+    format: DXGI_FORMAT,
     tree: Tree,
     /// the window has had native layers: its frames go through surfaces (`dcomp`)
     composed: bool,
@@ -61,11 +65,32 @@ pub struct Chains {
 }
 
 impl Chains {
-    fn desc(size: [u32; 2], waitable: bool, alpha: DXGI_ALPHA_MODE) -> DXGI_SWAP_CHAIN_DESC1 {
+    /// The chain's format for a retained image of `image_format`.
+    ///
+    /// R10G10B10A2's default colour space in a flip-model chain is `RGB_FULL_G22_NONE_P709`, the
+    /// same sRGB the 8-bit chain shows: the shaders write the same values and only the precision
+    /// changes, so a 16-bit image stops banding on its way to the screen. HDR (R16G16B16A16_FLOAT
+    /// in scRGB) is deliberately not this: scRGB is LINEAR and every shader writes gamma-encoded
+    /// values, so it needs an output pass (Brasa C119, fork 499e9e41d).
+    fn format_for(image_format: u32) -> DXGI_FORMAT {
+        if image_format == format::RGB10A2 { DXGI_FORMAT(24) } else { DXGI_FORMAT_B8G8R8A8_UNORM }
+    }
+
+    /// `window.deep_color` cannot be kept (10-bit chain refused, or the window composes through
+    /// surfaces, which are BGRA8): the window goes back to 8 bits, said once, and draws again so
+    /// its retained image is remade at 8 (`Frame::window_storage` reads the flag).
+    fn drop_deep_color(&mut self, native: &Native, key: Key, why: &str) {
+        if native.deep_color.swap(false, Ordering::AcqRel) {
+            eprintln!("[hal-d3d11] window {key:?}: window.deep_color not kept ({why}); this window stays at 8 bits");
+        }
+        self.retry = true;
+    }
+
+    fn desc(size: [u32; 2], waitable: bool, alpha: DXGI_ALPHA_MODE, format: DXGI_FORMAT) -> DXGI_SWAP_CHAIN_DESC1 {
         DXGI_SWAP_CHAIN_DESC1 {
             Width: size[0].max(1),
             Height: size[1].max(1),
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            Format: format,
             Stereo: super::device::b(false),
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -77,11 +102,11 @@ impl Chains {
         }
     }
 
-    fn create(dev: &Device, shell: &Shared, key: Key, native: Arc<Native>) -> Result<Chain, String> {
+    fn create(dev: &Device, shell: &Shared, key: Key, native: Arc<Native>, format: DXGI_FORMAT) -> Result<Chain, String> {
         let size = native.size();
         let waitable = !native.popup;
         let alpha = if native.see_through.load(Ordering::Acquire) { DXGI_ALPHA_MODE_PREMULTIPLIED } else { DXGI_ALPHA_MODE_IGNORE };
-        let desc = Self::desc(size, waitable, alpha);
+        let desc = Self::desc(size, waitable, alpha, format);
         let swap = unsafe { dev.factory.CreateSwapChainForComposition(dev.device.as_IUnknown(), &desc, None) }
             .map_err(|e| hr("CreateSwapChainForComposition", e))?;
         let tree = Tree::new(native.hwnd, &swap)?;
@@ -98,7 +123,7 @@ impl Chains {
             None
         };
         shell.set_waitable(key, latency);
-        Ok(Chain { swap, native, size, waitable, buffers: desc.BufferCount, logged_present: false, logged_composed: false, alpha, tree, composed: false, failed_uppers: Vec::new() })
+        Ok(Chain { swap, native, size, waitable, buffers: desc.BufferCount, logged_present: false, logged_composed: false, alpha, format, tree, composed: false, failed_uppers: Vec::new() })
     }
 
     /// The bytes and count of the back buffers of window `key`'s swapchain, if it has one.
@@ -118,7 +143,11 @@ impl Chains {
             return false;
         }
         let see_through = native.see_through.load(Ordering::Acquire);
-        if self.map.get(&key).is_some_and(|c| c.native.token != native.token || (c.alpha == DXGI_ALPHA_MODE_PREMULTIPLIED) != see_through) {
+        let format = Self::format_for(image.desc.format);
+        // a new image format (deep_color set, or dropped back to 8 bits) needs a new chain:
+        // ResizeBuffers could change it, but only with every back buffer released and the
+        // composition tree holding the chain, so it is made again as for a new HWND
+        if self.map.get(&key).is_some_and(|c| c.native.token != native.token || (c.alpha == DXGI_ALPHA_MODE_PREMULTIPLIED) != see_through || c.format != format) {
             self.remove(shell, key);
         }
         if let Some(l) = &layered {
@@ -127,10 +156,21 @@ impl Chains {
                 if let Some(other) = self.map.get_mut(&window) { other.tree.release_native(layer); }
             }
         }
+        // composition surfaces are BGRA8 (`dcomp`): a deep_color window with native layers falls
+        // back to 8 bits rather than show nothing (the copy into the surface would fail)
+        let composing = self.map.get(&key).is_some_and(|c| c.composed) || layered.as_ref().is_some_and(|l| !l.layers.is_empty());
+        if composing && image.desc.format != format::BGRA8 {
+            self.drop_deep_color(&native, key, "the window has native layers and composes through 8-bit surfaces");
+            return false;
+        }
         if !self.map.contains_key(&key) {
-            match Self::create(dev, shell, key, native.clone()) {
+            match Self::create(dev, shell, key, native.clone(), format) {
                 Ok(c) => {
                     self.map.insert(key, c);
+                }
+                Err(e) if image.desc.format == format::RGB10A2 => {
+                    self.drop_deep_color(&native, key, &format!("10-bit swapchain refused: {e}"));
+                    return false;
                 }
                 Err(e) => {
                     eprintln!("[hal-d3d11] swapchain for {key:?}: {e}");
@@ -171,7 +211,7 @@ impl Chains {
         if chain.size != size {
             let flags = if chain.waitable { DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT } else { DXGI_SWAP_CHAIN_FLAG(0) };
             // no reference to a back buffer is held between frames
-            if let Err(e) = unsafe { chain.swap.ResizeBuffers(chain.buffers, size[0], size[1], DXGI_FORMAT_B8G8R8A8_UNORM, flags) } {
+            if let Err(e) = unsafe { chain.swap.ResizeBuffers(chain.buffers, size[0], size[1], chain.format, flags) } {
                 eprintln!("[hal-d3d11] ResizeBuffers {size:?}: {e}");
                 return false;
             }

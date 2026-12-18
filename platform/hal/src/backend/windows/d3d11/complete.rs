@@ -335,6 +335,20 @@ fn to_rgba(format: u32, pixels: &mut [u8]) {
     }
 }
 
+/// R10G10B10A2 texels (a `deep_color` window's image) brought down to 8-bit RGBA: each pixel
+/// is one little-endian u32, R in bits 0-9, G 10-19, B 20-29, A 30-31; the top 8 bits of each
+/// colour are kept and the 2-bit alpha is spread over 0..=255 (x85). For the host's read of a
+/// window (automation, snapshots), which answers in 8-bit RGBA whatever the window holds.
+fn rgb10a2_to_rgba8(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let v = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
+        px[0] = ((v >> 2) & 0xff) as u8;
+        px[1] = ((v >> 12) & 0xff) as u8;
+        px[2] = ((v >> 22) & 0xff) as u8;
+        px[3] = (((v >> 30) & 0x3) * 85) as u8;
+    }
+}
+
 fn complete(dev: &Device, mut batch: Batch, lost: bool, mailbox: &Mailbox, timers: &Timers) {
     let mut out: Vec<(Token, Event)> = Vec::new();
     for ticket in batch.tickets.drain(..) {
@@ -376,6 +390,9 @@ fn complete(dev: &Device, mut batch: Batch, lost: bool, mailbox: &Mailbox, timer
             Ticket::Host { reply, staged } => {
                 let pixels = if lost { None } else {
                     read_staged(dev, &staged).map(|mut rgba| {
+                        if staged.format == format::RGB10A2 {
+                            rgb10a2_to_rgba8(&mut rgba);
+                        }
                         to_rgba(staged.format, &mut rgba);
                         crate::backend::Pixels { w: staged.w, h: staged.h, rgba }
                     })
@@ -402,5 +419,23 @@ fn complete(dev: &Device, mut batch: Batch, lost: bool, mailbox: &Mailbox, timer
     }
     for (token, event) in out {
         mailbox.push(token, event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rgb10a2_to_rgba8;
+
+    /// The oracle is the DXGI layout of R10G10B10A2_UNORM (R in the low 10 bits, then G, B,
+    /// and A in the top 2), packed here by hand, not by the function under test.
+    /// Mutation checked: swapping the R and B shifts (`v >> 22` for R) turns it red.
+    #[test]
+    fn rgb10a2_comes_down_to_the_top_eight_bits() {
+        let pack = |r: u32, g: u32, b: u32, a: u32| (r | g << 10 | b << 20 | a << 30).to_le_bytes();
+        let mut px = Vec::new();
+        px.extend_from_slice(&pack(1023, 0, 512, 3));
+        px.extend_from_slice(&pack(4, 1020, 3, 1));
+        rgb10a2_to_rgba8(&mut px);
+        assert_eq!(px, [255, 0, 128, 255, 1, 255, 0, 85]);
     }
 }

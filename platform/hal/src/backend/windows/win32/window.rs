@@ -873,7 +873,8 @@ fn set_app_icon(sid: u32, w: u32, h: u32, rgba: &[u8]) {
     }
 }
 
-/// `WindowVisuals`: bit 0 transparent, bits 8.. the backdrop (None 0, Auto 1, Mica 2, Acrylic 3,
+/// `WindowVisuals`: bit 0 transparent, bit 1 deep colour (10-bit image; read by the D3D11
+/// swapchain), bits 8.. the backdrop (None 0, Auto 1, Mica 2, Acrylic 3,
 /// Vibrancy 4, Blur 5) as the DWM system backdrop. A see-through window or one with a backdrop
 /// extends the DWM frame over the whole client so the backdrop shows where the frame is clear.
 fn set_visuals(w: &Win, visuals: u32, _intensity: f32) {
@@ -881,6 +882,7 @@ fn set_visuals(w: &Win, visuals: u32, _intensity: f32) {
         return;
     }
     let transparent = visuals & 1 != 0;
+    let deep_color = visuals & 2 != 0;
     let backdrop = (visuals >> 8) & 0xff;
     let hwnd = w.hwnd.get();
     let kind = match backdrop {
@@ -893,9 +895,12 @@ fn set_visuals(w: &Win, visuals: u32, _intensity: f32) {
     if let Some(native) = w.native.borrow().as_ref() {
         // the window's composition swapchain carries alpha from its next frame on
         native.see_through.store(inset != 0, Ordering::Release);
+        // read when the retained image and the chain are (re)made: before the first frame,
+        // since the platform sends the visuals right after creating the window
+        native.deep_color.store(deep_color, Ordering::Release);
     }
     if log_enabled() {
-        eprintln!("[hal-win32] window {:?}: visuals transparent={transparent} backdrop={backdrop}", w.own);
+        eprintln!("[hal-win32] window {:?}: visuals transparent={transparent} deep_color={deep_color} backdrop={backdrop}", w.own);
     }
     let margins = MARGINS { cxLeftWidth: inset, cxRightWidth: inset, cyTopHeight: inset, cyBottomHeight: inset };
     unsafe {

@@ -631,6 +631,11 @@ pub mod format {
     /// R8 target of the texture's size), 1 chroma (RG8, half the size). Outside `COUNT`: D3D11
     /// alone maps it (a shared texture an encoder reads where it lies).
     pub const NV12: u32 = 33;
+    /// 10 bits per colour channel and 2 of alpha, UNORM, in the same sRGB-encoded values an
+    /// 8-bit target holds: the retained image and swapchain of a window with `deep_color`
+    /// (more precision on the way to the screen, not HDR). Outside `COUNT`: D3D11 alone maps
+    /// it, and only window images use it (Brasa C119, fork 499e9e41d).
+    pub const RGB10A2: u32 = 34;
     /// Symbolic colour attachment zero in a pipeline layout. The HAL resolves it to the
     /// render-target format it selected for that layout's window when building the state.
     pub const WINDOW_TARGET: u32 = u32::MAX - 1;
@@ -638,7 +643,7 @@ pub mod format {
     /// Bytes per texel; 0 for an unknown format.
     pub const fn texel_bytes(f: u32) -> u64 {
         match f {
-            RGBA8 | BGRA8 | DEPTH32F | DEPTH24_STENCIL8 | R32F | RG16F | R32UINT | RGBA8_SRGB => 4,
+            RGBA8 | BGRA8 | DEPTH32F | DEPTH24_STENCIL8 | R32F | RG16F | R32UINT | RGBA8_SRGB | RGB10A2 => 4,
             // 16 bytes per 4x4 texels; NV12: its luma plane's (the chroma adds half: `level_bytes`)
             R8 | BC7 | BC5 | ASTC4X4 | NV12 => 1,
             RG8 | R16F => 2,
@@ -653,6 +658,7 @@ pub mod format {
             RGBA8 => "Rgba8",
             RGBA8_SRGB => "Rgba8Srgb",
             NV12 => "Nv12",
+            RGB10A2 => "Rgb10A2",
             BGRA8 => "Bgra8",
             R8 => "R8",
             RG8 => "Rg8",
