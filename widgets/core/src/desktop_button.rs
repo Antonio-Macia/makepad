@@ -223,11 +223,45 @@ pub struct DesktopButton {
     draw_bg: DrawQuad,
 }
 
+/// What assistive technology calls a caption button that has no text, by the number its
+/// `button_type` instance holds (the `DesktopButtonType` discriminant, stored as an `f32`).
+///
+/// ENGLISH ON PURPOSE for now: which language the window chrome speaks, and where its strings
+/// live (Brasa's i18n), is Antonio's decision and is taken apart from this fix. Empty for a
+/// number that is not a button type, so a new type shows up as "no name" rather than a wrong one.
+pub(crate) fn fallback_name(kind: f32) -> &'static str {
+    match kind.round() as u32 {
+        k if k == DesktopButtonType::WindowsMin as u32 || k == DesktopButtonType::MacMin as u32 => "Minimize",
+        k if k == DesktopButtonType::WindowsMax as u32 || k == DesktopButtonType::MacMax as u32 => "Maximize",
+        k if k == DesktopButtonType::WindowsMaxToggled as u32 => "Restore",
+        k if k == DesktopButtonType::WindowsClose as u32 || k == DesktopButtonType::MacClose as u32 => "Close",
+        k if k == DesktopButtonType::Fullscreen as u32 => "Full screen",
+        k if k == DesktopButtonType::XRMode as u32 => "XR mode",
+        k if k == DesktopButtonType::RecordOff as u32 => "Start recording",
+        k if k == DesktopButtonType::RecordOn as u32 => "Stop recording",
+        _ => "",
+    }
+}
+
 impl Widget for DesktopButton {
     fn semantics(&self, cx: &Cx, node: &mut a11y_tree::Node) {
-        let _ = cx;
         node.role = a11y_tree::Role::Button;
-        makepad_platform::a11y::set_string(&mut node.name, &self.text());
+        // The caption buttons draw a glyph, never text, so `text()` is empty and the node used
+        // to reach UI Automation with no name. The glyph is the button's `button_type`
+        // instance, read back from the area it just drew. A declared `a11y: {label: ..}`
+        // is applied after this and wins over the fallback.
+        let text = self.text();
+        let name = if text.is_empty() {
+            let mut kind = [0.0f32];
+            if self.draw_bg.get_instance_on_area(cx, live_id!(button_type), &mut kind) {
+                fallback_name(kind[0])
+            } else {
+                ""
+            }
+        } else {
+            text.as_str()
+        };
+        makepad_platform::a11y::set_string(&mut node.name, name);
         node.states = a11y_tree::States::FOCUSABLE;
         node.states
             .set(a11y_tree::States::DISABLED, self.disabled(cx));
@@ -301,5 +335,29 @@ impl DesktopButtonRef {
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MUTATION (declared): naming `WindowsMaxToggled` "Maximize" instead of "Restore" in
+    /// `fallback_name` turns the first assertion red (left: ["Minimize","Maximize","Maximize","Close"]).
+    #[test]
+    fn every_caption_button_type_has_a_distinct_name() {
+        use DesktopButtonType::*;
+        let name = |t: DesktopButtonType| fallback_name(t as u32 as f32);
+        assert_eq!(
+            [name(WindowsMin), name(WindowsMax), name(WindowsMaxToggled), name(WindowsClose)],
+            ["Minimize", "Maximize", "Restore", "Close"]
+        );
+        assert_eq!([name(MacMin), name(MacMax), name(MacClose)], ["Minimize", "Maximize", "Close"]);
+        assert_eq!(
+            [name(Fullscreen), name(XRMode), name(RecordOff), name(RecordOn)],
+            ["Full screen", "XR mode", "Start recording", "Stop recording"]
+        );
+        assert_eq!(fallback_name(0.0), "", "no type, no invented name");
+        assert_eq!(fallback_name(99.0), "", "an unknown type is nameless, not mislabelled");
     }
 }
