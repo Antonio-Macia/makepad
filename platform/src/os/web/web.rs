@@ -461,6 +461,10 @@ impl Cx {
                     self.os.from_wasm(FromWasmGpuInventory { request_id: tw.request_id, json });
                 }
 
+                live_id!(ToWasmAppJsResult) => {
+                    self.app_js_result(ToWasm::read_to_wasm(&mut to_wasm));
+                }
+
                 live_id!(ToWasmTextCopy) => {
                     let e = TextClipboardEvent::default();
                     self.call_event_handler(&Event::TextCopy(e.clone()));
@@ -1713,6 +1717,7 @@ impl CxOsApi for Cx {
             ToWasmKeyUp::to_js_code(),
             ToWasmTextInput::to_js_code(),
             ToWasmTextCopy::to_js_code(),
+            super::web_app_js::ToWasmAppJsResult::to_js_code(),
             ToWasmPasteFlavours::to_js_code(),
             ToWasmStorageResult::to_js_code(),
             ToWasmModuleLinked::to_js_code(),
@@ -1782,6 +1787,7 @@ impl CxOsApi for Cx {
             FromWasmStorageGetRange::to_js_code(),
             FromWasmStorageStat::to_js_code(),
             FromWasmStorageEstimate::to_js_code(),
+            super::web_app_js::FromWasmAppJsCall::to_js_code(),
             FromWasmShowTextIME::to_js_code(),
             FromWasmHideTextIME::to_js_code(),
             FromWasmSetVirtualFileLimits::to_js_code(),
@@ -1959,6 +1965,8 @@ pub struct CxOs {
     pub(crate) second_window_reported: bool,
     /// The animation frames `time_fps` frames land on.
     pub(crate) animation_frame_ticks: TickClock,
+    /// Pending calls to app JavaScript modules ([`Cx::app_js_call`]).
+    pub(crate) app_js: super::web_app_js::CxAppJs,
 }
 
 /// The page's buffer behind one store slab: which backing it is, and the budget charge it holds.
@@ -2001,6 +2009,7 @@ impl Default for CxOs {
             readback_device_lost: false,
             readback_registered_until: 0,
             second_window_reported: false,
+            app_js: Default::default(),
             animation_frame_ticks: TickClock::default(),
         }
     }

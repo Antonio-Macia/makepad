@@ -172,9 +172,37 @@ export class WasmBridge {
         let msg = new FromWasmMsg(this, this.wasm_get_js_message_bridge(wasm_app));
         let code = msg.read_str();
         msg.free();
+        // F1 (puente-js) · message classes WITHOUT eval. `new Function` below needs
+        // 'unsafe-eval' in the page's CSP, and a page that keeps tokens cannot grant it.
+        // A packager may hand over the SAME classes precompiled as an ES module
+        // (`wasm._msg_class_factory = { hash, create }`, set by the boot script before the
+        // bridge is constructed; `create(ToWasmMsg, FromWasmMsg)` has `code` as its body).
+        // The hash is NOT a security check (same origin, same deploy): a stale module would
+        // decode shifted messages silently, so a mismatch must be a loud, named error.
+        // It is FNV-1a 64 over the UTF-8 bytes and synchronous, because this constructor
+        // is synchronous and `crypto.subtle` is not. Without a factory (development) the
+        // original path runs untouched.
+        const factory = this.wasm._msg_class_factory;
+        if (factory) {
+            if (factory.hash !== WasmBridge.fnv1a64(code)) {
+                throw new Error("makepad: the precompiled message classes are not from this wasm (hash mismatch): repackage");
+            }
+            this.msg_class = factory.create(ToWasmMsg, FromWasmMsg);
+            this.stub_missing_handlers(code);
+            return;
+        }
         // this class can also be loaded from file.
         this.msg_class = new Function("ToWasmMsg", "FromWasmMsg", code)(ToWasmMsg, FromWasmMsg);
         this.stub_missing_handlers(code);
+    }
+
+    // FNV-1a, 64 bits, over the UTF-8 bytes of `text`; 16 lowercase hex digits (see F1 above).
+    static fnv1a64(text) {
+        let hash = 0xcbf29ce484222325n;
+        for (const byte of new TextEncoder().encode(text)) {
+            hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+        }
+        return hash.toString(16).padStart(16, "0");
     }
 
     // A runtime may be built without the handlers of features its app does

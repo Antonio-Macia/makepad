@@ -400,6 +400,9 @@ pub enum Event {
 
     #[cfg(target_arch = "wasm32")]
     ToWasmMsg(ToWasmMsgEvent),
+    /// Answers to [`Cx::app_js_call`] (web only): exactly one per request id.
+    #[cfg(target_arch = "wasm32")]
+    AppJsResult(Vec<AppJsResult>),
 }
 
 /// The device's free memory fell under the UI's reserve, or a GPU allocation failed for
@@ -510,6 +513,8 @@ impl Event {
 
             #[cfg(target_arch = "wasm32")]
             55 => "ToWasmMsg",
+            #[cfg(target_arch = "wasm32")]
+            103 => "AppJsResult",
 
             57 => "XrLocal",
             58 => "ImeAction",
@@ -650,6 +655,8 @@ impl Event {
 
             #[cfg(target_arch = "wasm32")]
             Self::ToWasmMsg(_) => 55,
+            #[cfg(target_arch = "wasm32")]
+            Self::AppJsResult(_) => 103,
 
             Self::XrLocal(_) => 57,
             Self::Custom(_) => 60,
@@ -1191,6 +1198,25 @@ impl ToWasmMsgEvent {
     pub fn as_ref(&self) -> ToWasmMsgRef<'_> {
         self.msg.as_ref_at(self.offset)
     }
+}
+
+/// Identifies one [`Cx::app_js_call`]; its answer carries the same id.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AppJsRequestId(pub u64);
+
+/// The answer of an app JavaScript module to one [`Cx::app_js_call`]
+/// (the types live here and not in `os/web` because `Event` names them).
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Debug)]
+pub struct AppJsResult {
+    pub request_id: AppJsRequestId,
+    /// 0 ok · 1 the function threw or rejected · 2 the module did not load ·
+    /// 3 it does not export that function · 4 invalid module path · 5 malformed answer.
+    /// With a status other than 0, `text` is the error and `data` is empty.
+    pub status: u32,
+    pub text: String,
+    pub data: Vec<u8>,
 }
 
 #[cfg(test)]

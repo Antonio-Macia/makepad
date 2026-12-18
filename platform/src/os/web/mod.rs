@@ -2,6 +2,7 @@
 pub mod web;
 pub mod from_wasm;
 pub mod to_wasm;
+pub mod web_app_js;
 pub mod web_audio;
 pub mod web_gl;
 pub mod web_media;

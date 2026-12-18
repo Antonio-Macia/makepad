@@ -37,3 +37,36 @@
                 width:100%;
                 height:25px;
             }
+
+            /* F4 (puente-js): the hidden textarea that receives keyboard and IME input.
+               Moved verbatim from the <style> that bind_keyboard (web.js) used to inject,
+               so that the page works under `style-src 'self'`. (`font-size: 6` has no unit,
+               so browsers drop it: kept as it was, a unit would change what already ships.) */
+            textarea.cx_webgl_textinput {
+                z-index: 1000;
+                position: absolute;
+                opacity: 0;
+                border-radius: 4px;
+                color:white;
+                font-size: 6;
+                background: gray;
+                -moz-appearance: none;
+                appearance:none;
+                border:none;
+                resize: none;
+                outline: none;
+                overflow: hidden;
+                text-indent: 0px;
+                padding: 0 0px;
+                margin: 0 -1px;
+                text-indent: 0px;
+                -ms-user-select: text;
+                -moz-user-select: text;
+                -webkit-user-select: text;
+                user-select: text;
+                white-space: pre!important;
+            }
+            textarea: focus.cx_webgl_textinput {
+                outline: 0px !important;
+                -webkit-appearance: none;
+            }
