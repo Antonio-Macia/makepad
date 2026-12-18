@@ -5307,6 +5307,17 @@ impl PortalListRef {
         }
     }
 
+    /// Returns the scroll offset of the first visible item (delegates to
+    /// [`PortalList::first_scroll`]; same value as [`Self::scroll_position`]).
+    ///
+    /// The counterpart of [`Self::set_first_id_and_scroll`]: a caller that
+    /// freezes the list during a row drag needs to read the position on
+    /// `FingerDown` and write it back every frame. Returns `0.0` if the widget
+    /// is not borrowable.
+    pub fn first_scroll(&self) -> f64 {
+        self.borrow().map_or(0.0, |inner| inner.first_scroll())
+    }
+
     /// Enables whether the PortalList auto-tracks the last item in the list.
     pub fn set_tail_range(&self, tail_range: bool) {
         if let Some(mut inner) = self.borrow_mut() {
