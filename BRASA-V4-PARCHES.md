@@ -53,12 +53,16 @@ Veredicto: **portado** (aplicó tal cual) · **reescrito** (otra vez sobre el c�
 | 33 | código 77 de `ActivityResult` | otra rama (Android) | — | — | — |
 | 34+35 | ocultadores de puntero | reescrito sobre el `finger.rs` de main (clave de pintado con tier, la de `Overlay::end`) | `272068175` | 11 tests `occluder`; 3 mutaciones rojas | ratón y táctil reales (popover sobre lista) |
 | 36 | `AdaptiveView` dice qué falta | reescrito | `3efd621db` | compila | sin test; avisos sin ejercitar con una app |
-| 37, 38, 39, 43, 44 | accesibilidad (`native_window_handle`, `activate`, `press_key`) | no se portan (Antonio 09-12, T10.6: árbol nativo de main) | — | — | — |
+| 37, 38, 39, 43, 44 | accesibilidad (`native_window_handle`, `activate`, `press_key`) | no se portan (Antonio 09-12, T10.6: árbol nativo de main; `native_window_handle` tampoco: Brasa no lo usará, serían dos proveedores UIA) | — | — | — |
 | 40-42 | C119 (`VecRGBAf16`, 10 bits) | otra rama (`v4/c119`) | — | — | — |
 | 45 | arrastre táctil que empieza en un control | borrado | — | `finger.rs:1084` `is_drag_claimed` (PR #1362) | confirmar en el S9+ |
 | 46 | wasm hecho en Windows mapea recursos | borrado | — | `platform/src/script/res.rs:834` `normalize_path` | — |
 | 47 | una sola llamada a `alpha_at` (ANGLE) | borrado | — | `git grep -c 'alpha_at('`: 1 en `draw_text.rs` y 1 en `draw_glyph.rs` | medir el tiempo de compilación del shader en ANGLE (ola 3) |
 | 48, 49 | Android (`Destroy`, API 34) | otra rama (Android) | — | — | — |
+| P1 | botones de la barra de título con nombre (`DesktopButton`, por `button_type`, en inglés; gana `a11y: {label}` del DSL) | petición de T10.6 | `9e924a2c8` | test de la tabla de nombres; mutación Restore→Maximize: rojo | que UIA los lea con nombre (puerta de Brasa); el idioma lo decide Antonio |
+| P2 | `set_a11y_name` público en `Button`, `TextInput` y sus `Ref` | petición de T10.6 | `1fa205959` | test `set_a11y_name_names_the_published_node`; mutación (sin `set`): rojo | en UIA |
+| P3 | el foco de un nodo podado por `HIDDEN` se anuncia en el antepasado emitido (`hidden_focus_anchor`, `platform/src/a11y.rs`) | petición de T10.6 | `f14483889` | test sobre el constructor del árbol; mutación (sin el `or_else`): rojo, `NodeId(0)` en vez de `NodeId(2)` | con teclado real |
+| P4 | las partes siguen al área del dueño aunque no tenga texto; `a11y::drawing_rect` da la caja sin recortar a medio dibujar (Brasa lo llama en vez de `clipped_rect`; las partes que salen fuera del dueño, p. ej. un popup, no se recortan) | petición de T10.6 | `1863dd93f` | test en `button_group.rs` (desplaza el área y el segmento la sigue); mutación: rojo | `drawing_rect` 0×0 sin test de unidad; caja dentro de un scroll; un padre real que alinee |
 | 50 | puente genérico a módulos JS de la app | reescrito; id de `Event::AppJsResult` 78 → **103** (en main el 78 es `GpuReset`) | `eda8359c2` | `node --check`; `web_app_js.test.mjs` (6) y `fnv1a64.test.mjs` (vectores FNV-1a publicados) en node con un shim; 4 mutaciones rojas | nada en un navegador real; la rama F1 de fábrica; el CSS bajo CSP real. El CSS pasó tal cual con `font-size: 6;` sin unidad (el navegador lo ignora; el `16px` era del parche 16) |
 
 ## Avisos medidos al portar
@@ -91,3 +95,8 @@ no se ha corrido.
 **Lo que ninguna de estas puertas demuestra**: nada se ha visto en pantalla ni en un móvil.
 El espejo RTL, el cursor, los ocultadores y el puente JS sólo están probados en unidad; la
 prueba de verdad es Brasa compilando y pintando sobre esta rama (T10.5, ola 3).
+
+Después, con P1-P4 encima (`1fa205959`): los tres `check` en 0; `cargo test -p makepad-platform
+--lib` 683 passed; `cargo test -p makepad-widgets-core --lib` 842 passed y **1 failed**:
+`widget::tests::a_tree_nested_past_the_stack_is_refused` (pánico en `widget.rs:2645`). **Falla
+igual en `upstream/main` puro (`15cf31c3a`)**, medido en un worktree aparte: no es de un parche.
