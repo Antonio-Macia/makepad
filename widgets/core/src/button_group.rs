@@ -1579,6 +1579,58 @@ mod tests {
         assert_eq!(act(&mut cx, malformed[0], A::PRESS), (ActionResult::Unsupported, vec![]), "an unresolved key cannot click");
     }
 
+    /// P4a: the parts of an owner with NO text of its own follow the owner when a parent moves
+    /// it after its semantics ran (the segments are boxes measured while the owner drew).
+    ///
+    /// MUTATION (declared): passing `false` instead of `has_parts || has_looked` to
+    /// `semantics::text_origin` in `widget::semantic_draw` leaves the segments where they were
+    /// drawn and the second assertion comes out `(0, 0)` instead of `(5, 7)`.
+    #[test]
+    fn the_segments_follow_their_owner_when_a_parent_moves_it_after_the_draw() {
+        use a11y_tree::{mirror::Tree, Node, NodeId, Role};
+        use makepad_platform::a11y::{semantic_rect, snapshot_rect};
+
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        cx.init_cx_os();
+        cx.with_vm(crate::script_mod);
+        let root = cx.with_vm(|vm| {
+            let value = crate::script_eval!(vm, {
+                use mod.widgets.*
+                SegmentedControl{options: ["First" "Second"]}
+            });
+            WidgetRef::script_from_value(vm, value)
+        });
+        let owner = NodeId::widget(root.widget_uid().0);
+        let window = WindowHandle::new(&mut cx);
+        let window_id = window.window_id();
+        let window_uid = WidgetUid::new();
+        let mut target = crate::ui_checks::UiCheckTarget::new(&mut cx);
+        cx.a11y.set_consumers(a11y_tree::consumer::TEST);
+        let mut tree = Tree::new();
+        // One whole frame; the area is then REPORTED `(dx, dy)` away from where it drew, as when
+        // a parent aligns it after its semantics ran.
+        let mut frame = |cx: &mut Cx, dx: f64, dy: f64| {
+            cx.a11y.begin_frame();
+            let token = cx.a11y.begin_node(window_uid.0, None);
+            cx.a11y.begin_window(window_id);
+            target.draw(cx, &root, dvec2(160.0, 40.0));
+            cx.a11y.end_window();
+            cx.a11y.end_node(token, Node { role: Role::Window, ..Default::default() }, Area::Empty);
+            let mut a11y = std::mem::take(&mut cx.a11y);
+            let area = root.area();
+            let here = area.rect(cx).pos;
+            a11y.finish_frame(Area::Empty, |_| None, |a| snapshot_rect(&a, cx).map(semantic_rect),
+                |a| (a == area).then(|| [(here.x + dx) as f32, (here.y + dy) as f32]),
+                |_, bytes| { tree.apply(a11y_tree::wire::decode_update(&bytes).unwrap()); });
+            cx.a11y = a11y;
+            tree.children(owner).next().expect("the first segment").bounds
+        };
+        let first = frame(&mut cx, 0.0, 0.0);
+        let second = frame(&mut cx, 5.0, 7.0);
+        assert!(!first.is_empty(), "the segment has a box to follow");
+        assert_eq!((second.x - first.x, second.y - first.y), (5.0, 7.0), "the segment moved with its owner");
+    }
+
     /// The indicator takes its first target instantly — there is nowhere to
     /// slide from — and glides to every later one.
     #[test]

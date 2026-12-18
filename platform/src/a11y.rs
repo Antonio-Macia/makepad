@@ -1276,7 +1276,29 @@ pub fn snapshot_rect(area: &Area, cx: &Cx) -> Option<Rect> {
     if !area.is_valid(cx) {
         return None;
     }
-    let rect = area.clipped_rect(cx);
+    snapshot_of(area, cx, area.clipped_rect(cx))
+}
+
+/// [`snapshot_rect`] for code that runs WHILE the frame is being drawn (`Widget::semantics`,
+/// `semantics_parts`).
+///
+/// Mid-draw the view's clip is not set yet, so `clipped_rect` answers a 0x0 rectangle and
+/// `snapshot_rect` says "nothing shows": a part given that box came out `Empty` and offscreen.
+/// This falls back to the area's UNCLIPPED rectangle in that case. It is only a draw-time box:
+/// `finish_frame` re-measures every widget's own bounds once the turtles close (clipped, this
+/// time), and shifts a part by whatever its owner's area moved since (see
+/// `CxA11y::set_text_origin`). Do not use it outside the draw.
+pub fn drawing_rect(area: &Area, cx: &Cx) -> Option<Rect> {
+    if !area.is_valid(cx) {
+        return None;
+    }
+    let clipped = area.clipped_rect(cx);
+    let rect = if clipped.size.x > 0.0 && clipped.size.y > 0.0 { clipped } else { area.rect(cx) };
+    snapshot_of(area, cx, rect)
+}
+
+/// The shared tail: `rect` (window-local) through the draw list's view transform.
+fn snapshot_of(area: &Area, cx: &Cx, rect: Rect) -> Option<Rect> {
     if rect.size.x <= 0.0 || rect.size.y <= 0.0 {
         return None;
     }

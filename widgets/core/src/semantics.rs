@@ -156,9 +156,16 @@ pub fn text_layout(
 
 /// A widget's text is measured where it drew, and the parents around it may still align it:
 /// the builder moves its line boxes and glyph positions with its area (`set_text_origin`).
-pub fn text_origin(widget: &dyn Widget, cx: &mut Cx2d, token: u32, node: &a11y_tree::Node) {
+///
+/// `has_parts`: the widget publishes virtual children (`semantics_parts` / lookups). Their boxes
+/// are absolute too, measured while the owner drew, and a parent that centres or offsets the
+/// owner afterwards would leave them behind; so the origin is recorded for an owner with parts
+/// even when it has no text of its own, and `finish_frame` shifts every part by the owner's
+/// movement (a part that drew as an area of its own follows that area instead).
+pub fn text_origin(widget: &dyn Widget, cx: &mut Cx2d, token: u32, node: &a11y_tree::Node, has_parts: bool) {
     let area = widget.area();
-    if node.text.as_ref().is_some_and(|t| !t.lines.is_empty() || !t.glyph_x.is_empty()) && area.is_valid(cx) {
+    let has_text = node.text.as_ref().is_some_and(|t| !t.lines.is_empty() || !t.glyph_x.is_empty());
+    if (has_text || has_parts) && area.is_valid(cx) {
         let pos = area.rect(cx).pos;
         cx.a11y.set_text_origin(token, [pos.x as f32, pos.y as f32]);
     }
@@ -170,7 +177,7 @@ pub fn record_leaf(widget: &dyn Widget, cx: &mut Cx2d) {
     let token = cx.a11y.begin_node(widget.widget_uid().0, list);
     let mut node = cx.a11y.take_node(token);
     widget.semantics(cx, &mut node);
-    text_origin(widget, cx, token, &node);
+    text_origin(widget, cx, token, &node, false);
     apply_overrides(widget, None, cx, &mut node);
     if let Some(rect) = makepad_platform::a11y::snapshot_rect(&widget.area(), cx) {
         node.bounds = makepad_platform::a11y::semantic_rect(rect);

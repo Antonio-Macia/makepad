@@ -2847,7 +2847,6 @@ fn semantic_draw(widget: &mut (dyn Widget + 'static), source: Option<&ScriptObje
     let needs_metadata = node.id.is_none();
     node.states.remove(a11y_tree::States::HIDDEN);
     widget.semantics(cx, &mut node);
-    crate::semantics::text_origin(widget, cx, token, &node);
     if needs_metadata {
         {
             let registry = cx.components.get::<WidgetRegistry>();
@@ -2877,6 +2876,7 @@ fn semantic_draw(widget: &mut (dyn Widget + 'static), source: Option<&ScriptObje
     cx.a11y.set_label_for(token, target);
     let mut parts = Vec::new();
     widget.semantics_parts(cx, &mut parts);
+    let has_parts = !parts.is_empty();
     for (key, parent, part) in parts {
         cx.a11y.set_part(token, key, parent, part, widget.semantics_part_area(key), || WidgetUid::new().0);
     }
@@ -2885,6 +2885,7 @@ fn semantic_draw(widget: &mut (dyn Widget + 'static), source: Option<&ScriptObje
         let lookup = match key { Some(key) => SemanticLookup::Key(key), None => SemanticLookup::Terms(query) };
         widget.semantics_lookup(cx, &lookup, &mut looked);
     }
+    let has_looked = !looked.is_empty();
     if !looked.is_empty() {
         // Lookups of one frame (the app's own and a host's) can answer the same part: the first wins.
         let mut keys = std::collections::HashSet::new();
@@ -2893,6 +2894,8 @@ fn semantic_draw(widget: &mut (dyn Widget + 'static), source: Option<&ScriptObje
             cx.a11y.set_lookup_part(token, key, parent, part, widget.semantics_part_area(key), || WidgetUid::new().0);
         }
     }
+    // After the parts are known: an owner with parts needs its origin too (see `text_origin`).
+    crate::semantics::text_origin(widget, cx, token, &node, has_parts || has_looked);
     cx.a11y.end_node(token, node, widget.area());
     step
 }
