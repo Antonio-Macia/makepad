@@ -177,6 +177,8 @@ pub struct Device {
     pub factory: IDXGIFactory2,
     pub adapter3: Option<IDXGIAdapter3>,
     pub adapter_name: String,
+    /// which device attempt came up (`hardware-video`, `hardware`, `warp`)
+    pub attempt: &'static str,
     pub states: States,
     /// bit per HAL format the device can sample
     pub formats: u64,
@@ -196,54 +198,213 @@ fn process_pools() -> Arc<crate::ledger::Pools> {
     POOLS.get_or_init(Default::default).clone()
 }
 
-impl Device {
-    pub fn new() -> Result<Arc<Device>, String> {
-        unsafe {
-            let factory = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0), &IDXGIFactory2::IID)
-                .and_then(|raw| IDXGIFactory2::from_raw(raw))
-                .map_err(|e| hr("CreateDXGIFactory2", e))?;
-            // the GPU with the most memory of its own (with a discrete GPU next to an iGPU the
-            // discrete one renders, the iGPU only scans out; DWM moves the frames across);
-            // adapter 0 (the primary output's) when none says more. The software adapter never.
-            let mut adapter = factory.EnumAdapters(0).map_err(|e| hr("IDXGIFactory2::EnumAdapters(0)", e))?;
-            let mut best = adapter.GetDesc().map(|d| if d.VendorId == 0x1414 { 0 } else { d.DedicatedVideoMemory }).unwrap_or(0);
-            let mut i = 1;
-            while let Ok(a) = factory.EnumAdapters(i) {
-                let memory = a.GetDesc().map(|d| if d.VendorId == 0x1414 { 0 } else { d.DedicatedVideoMemory }).unwrap_or(0);
-                if memory > best {
-                    best = memory;
-                    adapter = a;
-                }
-                i += 1;
-            }
-            let adapter_name = adapter
+/// `D3D_DRIVER_TYPE_WARP` (d3dcommon.h): Windows' software rasterizer. The trimmed
+/// `makepad_windows_sys` does not carry the constant.
+const D3D_DRIVER_TYPE_WARP: D3D_DRIVER_TYPE = D3D_DRIVER_TYPE(5);
+
+/// Test hook: a comma-separated list of device attempts to fail on purpose (`hardware-video`,
+/// `hardware`, `warp`), so each fallback can be exercised on a machine whose GPU is fine.
+/// Naming all three shows the "Direct3D 11 is missing" dialog instead of starting.
+const FORCE_FAIL_ENV: &str = "MAKEPAD_D3D11_FORCE_FAIL";
+
+/// One way of making the device, tried in this order; the first that comes up wins. Before this a
+/// machine that refused the first one (a virtual machine, some remote desktops, a GPU that refuses
+/// `VIDEO_SUPPORT`) closed the app without a word: a GUI app has no console to read the error from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    /// the chosen adapter with video decode support: what the toolkit always asked for
+    HardwareVideo,
+    /// the same adapter without `VIDEO_SUPPORT`: some drivers refuse the device only because of
+    /// that flag. Drawing is the same; hardware video decode is not
+    Hardware,
+    /// WARP, the software rasterizer present on every Windows since 8: slow, but the UI shows
+    Warp,
+}
+
+impl Attempt {
+    const ALL: [Attempt; 3] = [Attempt::HardwareVideo, Attempt::Hardware, Attempt::Warp];
+    /// Rebuilding after a device loss while a GPU was working: WARP is left out ON PURPOSE.
+    /// Recovery runs while the display driver may still be restarting, when the hardware attempts
+    /// fail for a few hundred ms and WARP does not; with WARP listed, a driver update would leave
+    /// the app rendering in software for the rest of its life. The caller retries on a later tick.
+    const HARDWARE: [Attempt; 2] = [Attempt::HardwareVideo, Attempt::Hardware];
+
+    fn name(self) -> &'static str {
+        match self {
+            Attempt::HardwareVideo => "hardware-video",
+            Attempt::Hardware => "hardware",
+            Attempt::Warp => "warp",
+        }
+    }
+
+    /// Does the `force` list (see `FORCE_FAIL_ENV`) name this attempt?
+    fn forced(self, force: &str) -> bool {
+        force.split(',').any(|n| n.trim() == self.name())
+    }
+}
+
+/// The attempts to run: all three at startup or when the app already runs on WARP; only the
+/// hardware ones when recovering on a GPU (see `Attempt::HARDWARE`).
+fn attempts_for(hardware_was_up: bool) -> &'static [Attempt] {
+    if hardware_was_up { &Attempt::HARDWARE } else { &Attempt::ALL }
+}
+
+/// A GPU device came up in this process: recovery must not settle for WARP from now on.
+static HARDWARE_UP: AtomicBool = AtomicBool::new(false);
+
+/// The adapter hardware attempts use: the GPU with the most memory of its own (with a discrete GPU
+/// next to an iGPU the discrete one renders, the iGPU only scans out; DWM moves the frames across);
+/// adapter 0 (the primary output's) when none says more. The software adapter never.
+unsafe fn pick_adapter(factory: &IDXGIFactory2) -> Result<IDXGIAdapter, String> {
+    let mut adapter = factory.EnumAdapters(0).map_err(|e| hr("IDXGIFactory2::EnumAdapters(0)", e))?;
+    let mut best = adapter.GetDesc().map(|d| if d.VendorId == 0x1414 { 0 } else { d.DedicatedVideoMemory }).unwrap_or(0);
+    let mut i = 1;
+    while let Ok(a) = factory.EnumAdapters(i) {
+        let memory = a.GetDesc().map(|d| if d.VendorId == 0x1414 { 0 } else { d.DedicatedVideoMemory }).unwrap_or(0);
+        if memory > best {
+            best = memory;
+            adapter = a;
+        }
+        i += 1;
+    }
+    Ok(adapter)
+}
+
+/// Creates the device and immediate context for one attempt: the adapter it used (none for WARP,
+/// which has no entry in the enumeration), its name, the device and the context.
+unsafe fn create_for(
+    attempt: Attempt,
+    factory: &IDXGIFactory2,
+) -> Result<(Option<IDXGIAdapter>, String, ID3D11Device, ID3D11DeviceContext), String> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut ctx: Option<ID3D11DeviceContext> = None;
+    let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+    let (adapter, name) = match attempt {
+        Attempt::HardwareVideo | Attempt::Hardware => {
+            let adapter = pick_adapter(factory)?;
+            let name = adapter
                 .GetDesc()
                 .map(|d| {
                     let len = d.Description.iter().position(|c| *c == 0).unwrap_or(d.Description.len());
                     String::from_utf16_lossy(&d.Description[..len])
                 })
                 .unwrap_or_default();
-            let mut device: Option<ID3D11Device> = None;
-            let mut ctx: Option<ID3D11DeviceContext> = None;
+            let mut flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT.0;
+            if attempt == Attempt::HardwareVideo {
+                flags |= D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0;
+            }
             D3D11CreateDevice(
                 Some(&adapter),
                 D3D_DRIVER_TYPE_UNKNOWN,
                 None,
-                D3D11_CREATE_DEVICE_FLAG(D3D11_CREATE_DEVICE_BGRA_SUPPORT.0 | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0),
-                Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0]),
+                D3D11_CREATE_DEVICE_FLAG(flags),
+                Some(&levels),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 None,
                 Some(&mut ctx),
             )
             .map_err(|e| hr("D3D11CreateDevice (feature level 11)", e))?;
-            let device = device.ok_or("D3D11CreateDevice returned no device")?;
-            let ctx = ctx.ok_or("D3D11CreateDevice returned no context")?;
+            (Some(adapter), name)
+        }
+        // with a driver type other than UNKNOWN the adapter must be null
+        Attempt::Warp => {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                None,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut ctx),
+            )
+            .map_err(|e| hr("D3D11CreateDevice (WARP)", e))?;
+            (None, "Microsoft WARP (software)".to_string())
+        }
+    };
+    let device = device.ok_or("D3D11CreateDevice returned no device")?;
+    let ctx = ctx.ok_or("D3D11CreateDevice returned no context")?;
+    Ok((adapter, name, device, ctx))
+}
+
+/// Tells the user, in a window, why the app cannot start. A Windows GUI app has no console: the
+/// error line goes there for whoever has one, this dialog is for everybody else. The HAL then
+/// refuses the backend and the app ends; this does not exit the process.
+pub fn explain_unavailable(detail: &str) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(hwnd: *mut core::ffi::c_void, text: *const u16, caption: *const u16, utype: u32) -> i32;
+    }
+    const MB_OK_ICONERROR: u32 = 0x0000_0010;
+    eprintln!("[hal-d3d11] Direct3D 11 is not available, cannot start.\n{detail}");
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let text = wide(&format!(
+        "This application needs Direct3D 11 to draw its window, and this computer could not provide \
+         it - not with the graphics card, and not with Windows' software renderer (WARP).\n\n\
+         This usually happens in a virtual machine, over some remote desktop connections, or with an \
+         outdated graphics driver. Updating the graphics driver is the first thing to try.\n\nDetails:\n{detail}"
+    ));
+    let caption = wide("Cannot start: Direct3D 11 is not available");
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK_ICONERROR);
+    }
+}
+
+impl Device {
+    pub fn new() -> Result<Arc<Device>, String> {
+        let force = std::env::var(FORCE_FAIL_ENV).unwrap_or_default();
+        Self::build(&force, HARDWARE_UP.load(Ordering::Acquire))
+    }
+
+    /// `new` with its two inputs explicit (the force list, whether a GPU device ran before), so a
+    /// test can drive every fallback without touching the process environment.
+    fn build(force: &str, hardware_was_up: bool) -> Result<Arc<Device>, String> {
+        unsafe {
+            let factory = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0), &IDXGIFactory2::IID)
+                .and_then(|raw| IDXGIFactory2::from_raw(raw))
+                .map_err(|e| hr("CreateDXGIFactory2", e))?;
+            let mut failures: Vec<String> = Vec::new();
+            let mut made = None;
+            for &attempt in attempts_for(hardware_was_up) {
+                let tried = if attempt.forced(force) {
+                    Err(format!("forced to fail by {FORCE_FAIL_ENV}"))
+                } else {
+                    create_for(attempt, &factory)
+                };
+                match tried {
+                    Ok(m) => {
+                        made = Some((attempt, m));
+                        break;
+                    }
+                    Err(e) => failures.push(format!("  {}: {e}", attempt.name())),
+                }
+            }
+            let Some((attempt, (adapter, adapter_name, device, ctx))) = made else {
+                return Err(format!("no Direct3D 11 device:\n{}", failures.join("\n")));
+            };
+            for f in &failures {
+                eprintln!("[hal-d3d11] device attempt failed:\n{f}");
+            }
+            if !failures.is_empty() {
+                eprintln!(
+                    "[hal-d3d11] running on '{}'{}",
+                    attempt.name(),
+                    match attempt {
+                        Attempt::Warp => " (software rendering: expect it to be slow)",
+                        _ => " (no hardware video decode)",
+                    }
+                );
+            }
+            if attempt != Attempt::Warp {
+                HARDWARE_UP.store(true, Ordering::Release);
+            }
             let ctx1 = ID3D11DeviceContext1::query(ctx.as_raw()).map_err(|e| hr("ID3D11DeviceContext1 (D3D11.1 runtime)", e))?;
             if let Ok(mt) = ID3D11Multithread::query(ctx.as_raw()) {
                 let _ = mt.SetMultithreadProtected(true);
             }
-            let adapter3 = IDXGIAdapter3::query(adapter.as_raw()).ok();
+            let adapter3 = adapter.as_ref().and_then(|a| IDXGIAdapter3::query(a.as_raw()).ok());
 
             let raster = |cull| -> Result<ID3D11RasterizerState, String> {
                 let desc = D3D11_RASTERIZER_DESC {
@@ -315,6 +476,7 @@ impl Device {
                 factory,
                 adapter3,
                 adapter_name,
+                attempt: attempt.name(),
                 states,
                 formats,
                 renderable,
@@ -394,7 +556,7 @@ impl Device {
 
 #[cfg(test)]
 mod tests {
-    use super::CompilePool;
+    use super::{attempts_for, Attempt, CompilePool, Device};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -433,5 +595,44 @@ mod tests {
         let _ = release.send(());
         let order: Vec<usize> = (0..3).map(|_| finished.recv_timeout(Duration::from_secs(10)).expect("every job runs")).collect();
         assert_eq!(order, [3, 1, 2]);
+    }
+
+    /// MUTATION declared: making `attempts_for(true)` return `ALL` (WARP on recovery) turns this
+    /// red; so does dropping `Warp` from `ALL`.
+    #[test]
+    fn recovery_on_a_gpu_never_settles_for_warp() {
+        assert_eq!(attempts_for(false), [Attempt::HardwareVideo, Attempt::Hardware, Attempt::Warp]);
+        assert_eq!(attempts_for(true), [Attempt::HardwareVideo, Attempt::Hardware]);
+    }
+
+    /// The force list names attempts exactly, with spaces tolerated.
+    #[test]
+    fn the_force_list_names_attempts_exactly() {
+        assert!(Attempt::Hardware.forced("hardware-video, hardware"));
+        assert!(!Attempt::Warp.forced("hardware-video,hardware"));
+        assert!(!Attempt::Hardware.forced("hardware-video"));
+        assert!(!Attempt::Warp.forced(""));
+    }
+
+    /// The real fallback chain against the real driver: each forced failure lands on the next
+    /// attempt, and with all three failed the error names each one. Needs a Direct3D 11 machine
+    /// (WARP exists on every Windows), so it runs only in the Windows bucket.
+    /// MUTATION declared: making `build` ignore `force` turns the first three asserts red.
+    #[test]
+    fn forced_failures_walk_the_chain_down_to_warp_and_then_to_an_error() {
+        assert_eq!(Device::build("", false).unwrap().attempt.len() > 0, true);
+        assert_eq!(Device::build("hardware-video", false).unwrap().attempt, "hardware");
+        let warp = Device::build("hardware-video,hardware", false).unwrap();
+        assert_eq!(warp.attempt, "warp");
+        assert_eq!(warp.adapter_name, "Microsoft WARP (software)");
+        let err = match Device::build("hardware-video,hardware,warp", false) {
+            Ok(_) => panic!("every attempt was forced to fail"),
+            Err(e) => e,
+        };
+        for name in ["hardware-video", "hardware", "warp"] {
+            assert!(err.contains(name), "the error must name {name}: {err}");
+        }
+        // recovering on a GPU does not take WARP even when the hardware attempts fail
+        assert!(Device::build("hardware-video,hardware", true).is_err());
     }
 }

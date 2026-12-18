@@ -135,7 +135,12 @@ pub struct D3d11 {
 
 impl D3d11 {
     pub fn new(flags: u32, wake: Arc<dyn Fn() + Send + Sync>, notify: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
-        let dev = Device::new()?;
+        let dev = Device::new().inspect_err(|e| {
+            // hidden-window runs (tests, servers) have nobody to read a dialog
+            if flags & open_flags::OFFSCREEN_WINDOWS == 0 {
+                device::explain_unavailable(e);
+            }
+        })?;
         let shell = if flags & open_flags::OFFSCREEN_WINDOWS == 0 {
             let shell = win32::Shared::global();
             shell.start(flags, notify)?;
