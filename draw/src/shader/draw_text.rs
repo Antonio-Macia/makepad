@@ -872,6 +872,40 @@ impl DrawText {
         }
     }
 
+    /// Igual que [`Self::align_leido`], pero **solo si el llamante ha pedido una
+    /// caja más ancha que el texto**.
+    ///
+    /// # El defecto que existe para impedir
+    ///
+    /// Un `Button` dibuja su rótulo con `Align::default()` —o sea `x: 0.0`— y un
+    /// `label_walk` de `width: Fit`. Ese cero **no significa «pegado a la
+    /// izquierda»**: significa «sin preferencia, que ya me encargo yo», porque el
+    /// botón centra el texto con el `align: Center` de su propio layout.
+    ///
+    /// Voltearlo a `1.0` alinea el texto al borde derecho de la **anchura de
+    /// composición**, que en un botón a `width: Fill` es toda la caja del botón y
+    /// no los pocos píxeles que mide el rótulo. Medido: un texto de 75 px en una
+    /// caja de 282 se iba +207, más los +103 con que el turtle lo centra después,
+    /// y acababa fuera de su propio recorte. En pantalla se veía como que **un
+    /// `Button` a `width: Fill` sale SIN TEXTO** en árabe, hebreo, persa y urdu:
+    /// la caja pintada en su sitio y el rótulo desaparecido, a lo sumo un
+    /// fragmento de letra asomando por el borde.
+    ///
+    /// Con `Fit` no hay nada que alinear —la caja mide lo que el texto—, así que
+    /// el volteo no puede estar aportando nada y sí puede estropearlo. La
+    /// distinción es exactamente ésa, y es local: no hace falta que la función
+    /// adivine la intención, basta con mirar la caja que se le ha pedido.
+    ///
+    /// ⚠ La otra ruta de dibujado usa `self.layout_align`, que es una alineación
+    /// **declarada a propósito** en el DSL, y por eso sigue volteándose siempre:
+    /// ahí el 0.0 sí quiere decir «al inicio de la lectura».
+    fn align_leido_para_walk(cx: &Cx2d, align: Align, walk: Walk) -> Align {
+        if walk.width.is_fit() {
+            return align;
+        }
+        Self::align_leido(cx, align)
+    }
+
     pub fn draw_walk(&mut self, cx: &mut Cx2d, walk: Walk, align: Align, text: &str) -> Rect {
         self.draw_walk_keep(cx, walk, align, text).0
     }
@@ -926,7 +960,7 @@ impl DrawText {
         }
         // En una interfaz de derecha a izquierda se voltea la alineación propia del
         // texto (ver `align_leido`).
-        let align = Self::align_leido(cx, align);
+        let align = Self::align_leido_para_walk(cx, align, walk);
         let laid = self.layout(cx, 0.0, 0.0, max_width_in_lpxs, wrap, align, text);
         let laid = match restyle {
             Some(restyle) => restyle(&laid).map(Rc::new).unwrap_or(laid),
@@ -2886,6 +2920,24 @@ mod tests {
         });
         with_reading(true, false, |cx| {
             assert_eq!(DrawText::align_leido(cx, start).x, 0.0, "mirror:false conserva la alineación física");
+        });
+    }
+
+    /// Un `Button` pinta su rótulo con `Align::default()` (x = 0, «sin
+    /// preferencia») y un walk `Fit`: voltearlo a 1.0 sacaba el rótulo de su
+    /// propia caja y el botón salía SIN TEXTO. Con `Fit` no hay nada que alinear.
+    ///
+    /// MUTACIÓN: quitar el `if walk.width.is_fit()` de `align_leido_para_walk`
+    /// pone rojo el caso `Fit`.
+    #[test]
+    fn a_fit_walk_is_never_flipped_but_a_fill_walk_is() {
+        use crate::turtle::{Align, Size, Walk};
+        let start = Align { x: 0.0, y: 0.0 };
+        with_reading(true, true, |cx| {
+            let fit = Walk::new(Size::fit(), Size::fit());
+            let fill = Walk::new(Size::fill(), Size::fit());
+            assert_eq!(DrawText::align_leido_para_walk(cx, start, fit).x, 0.0, "Fit: sin volteo");
+            assert_eq!(DrawText::align_leido_para_walk(cx, start, fill).x, 1.0, "Fill: se voltea");
         });
     }
 
