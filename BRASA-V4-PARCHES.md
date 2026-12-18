@@ -4,8 +4,10 @@
 > `15cf31c3a`. Origen de cada parche: `brasa-base-v3` (numeración del estudio
 > `Brasa/docs/ESTUDIO-ABSORBER-MAKEPAD-WORK-20261209.md` §2.2; el 50 es el puente JS,
 > `bd981bc2f`). Tarea T10.3 de `Brasa/docs/PLAN.md`, parte NÚCLEO + WINDOWS + RTL + web.
-> Android y C119 (20, 21, 22, 23, 33, 40-42, 48, 49) los porta otro agente en las ramas
-> `v4/android` y `v4/c119` de este clon: aquí no están todavía.
+> Android y C119 (20, 21, 22, 23, 33, 40-42, 48, 49) se portaron en la rama `v4/android`
+> (informe `BRASA-V4-ANDROID.md`) y **se juntaron aquí el 18-12-2026** por rebase limpio y
+> fast-forward (ver «Juntar Android y C119» al final). Las ramas y worktrees `v4/android` y
+> `v4/c119` se retiraron; `origin/v4/android` queda con los hashes de antes del rebase.
 >
 > El pin de Brasa NO se ha movido (T10.9, decide Antonio). Nada se ha mandado a
 > `makepad/makepad` (parada vigente).
@@ -63,7 +65,11 @@ Veredicto: **portado** (aplicó tal cual) · **reescrito** (otra vez sobre el c�
 | P2 | `set_a11y_name` público en `Button`, `TextInput` y sus `Ref` | petición de T10.6 | `1fa205959` | test `set_a11y_name_names_the_published_node`; mutación (sin `set`): rojo | en UIA |
 | P3 | el foco de un nodo podado por `HIDDEN` se anuncia en el antepasado emitido (`hidden_focus_anchor`, `platform/src/a11y.rs`) | petición de T10.6 | `f14483889` | test sobre el constructor del árbol; mutación (sin el `or_else`): rojo, `NodeId(0)` en vez de `NodeId(2)` | con teclado real |
 | P4 | las partes siguen al área del dueño aunque no tenga texto; `a11y::drawing_rect` da la caja sin recortar a medio dibujar (Brasa lo llama en vez de `clipped_rect`; las partes que salen fuera del dueño, p. ej. un popup, no se recortan) | petición de T10.6 | `1863dd93f` | test en `button_group.rs` (desplaza el área y el segmento la sigue); mutación: rojo | `drawing_rect` 0×0 sin test de unidad; caja dentro de un scroll; un padre real que alinee |
-| 50 | puente genérico a módulos JS de la app | reescrito; id de `Event::AppJsResult` 78 → **103** (en main el 78 es `GpuReset`) | `eda8359c2` | `node --check`; `web_app_js.test.mjs` (6) y `fnv1a64.test.mjs` (vectores FNV-1a publicados) en node con un shim; 4 mutaciones rojas | nada en un navegador real; la rama F1 de fábrica; el CSS bajo CSP real. El CSS pasó tal cual con `font-size: 6;` sin unidad (el navegador lo ignora; el `16px` era del parche 16) |
+| 50 | puente genérico a módulos JS de la app | reescrito; id de `Event::AppJsResult` 78 → **103** (en main el 78 es `GpuReset`) | `eda8359c2` | `node --check`; `web_app_js.test.mjs` (6) y `fnv1a64.test.mjs` (vectores FNV-1a publicados) en node con un shim; 4 mutaciones rojas | 18-12: **en Chrome real**, vara 3 de Brasa (`oraculo-puente-js-web.cjs`) en 0 (40 ok) y vara 2 (`puente-js-en-el-pin.sh --rev`) en 0. Sin verificar: la rama F1 de fábrica; el CSS bajo CSP real (modo producción) |
+| W1 | **la web moría al arrancar**: `std::env::temp_dir()` en wasm32 (`live_annotate::live_edits_dir` → `screen_cap::repo_screencap_dir`; traza de Chrome) | nuevo: `home::temp_dir()`, que en la web da sólo un nombre; lo usan `makepad_home`, `trace_log_dir` y `repo_screencap_dir` | `f5f2a438c` | gate `platform/tests/no_temp_dir_on_web.rs` (escanea el código de producción que enlaza la web); mutaciones en `screen_cap.rs` y `log.rs`: rojas; el escáner se prueba con un caso plantado | código de producción escrito debajo de un `#[cfg(test)]` escapa al escáner |
+| W2 | **la web moría un paso después**: `SystemTime::now()` en `LiveAnnotate::has_active_ai` | `unix_now_ms` lee `Cx::time_now()` en wasm; nativo igual | `2f0af82f6` | Chrome headless con `brasa-web-spike`: el build con sólo W1 entra en pánico con esa traza (es la mutación); con W2 arranca sin pánico ni informe de caída, lienzo 1264×705 | sin test en host (el pánico sólo existe en wasm32). Hay **154** `SystemTime::now`/`Instant::now` en `platform`/`draw`/`widgets`: la regla de `clippy.toml` existe pero no la corre nadie; otro camino puede caer igual |
+| W3 | letra del textarea de teclado `font-size: 6;` (sin unidad) → `16px` (iOS no amplía al enfocar) | corregido | `d0a1d31a4` | oráculo de Chrome lee 16px (0); mutación `6;`: rojo, visto 13.3333px | sólo rige con el espejo accesible APAGADO (`?a11y=0`): en v4, encendido por defecto, no hay textarea y el campo que se enfoca es el del espejo (`a11y.js`), **sin letra fijada** → iOS ampliará igual. Pendiente |
+| W4 | choque de ids de evento al juntar: `ActivityResult` y `AppJsResult` en 103 | `ActivityResult` → **104** | `7dd984bb4` | el test de main `every_event_id_is_unique…` salió rojo al juntar (mutación natural) y verde tras el cambio | — |
 
 ## Avisos medidos al portar
 
@@ -100,3 +106,32 @@ Después, con P1-P4 encima (`1fa205959`): los tres `check` en 0; `cargo test -p 
 --lib` 683 passed; `cargo test -p makepad-widgets-core --lib` 842 passed y **1 failed**:
 `widget::tests::a_tree_nested_past_the_stack_is_refused` (pánico en `widget.rs:2645`). **Falla
 igual en `upstream/main` puro (`15cf31c3a`)**, medido en un worktree aparte: no es de un parche.
+
+## Juntar Android y C119 (18-12-2026)
+
+`v4/android` (12 commits: Android 20+33, 48, 21, 22, 49, el `[patch]` de cargo-makepad, el
+`onAppOpen` de T10.4, y C119 40-42) se rebasó sin conflictos sobre `d0a1d31a4` y
+`brasa-base-v4` avanzó por fast-forward. `v4/c119` no aportaba nada: sus tres commits son
+equivalentes por `git cherry` a los de `v4/android`. El único choque fue semántico y lo cazó un
+test de main (W4).
+
+| Puerta (con `slot.sh`) | rc | Resultado |
+|---|---|---|
+| `cargo check -p makepad-widgets --target x86_64-pc-windows-msvc` | 0 | Finished (sobre `aeb6cd02e`; W4 sólo cambia dos números) |
+| `cargo check -p makepad-widgets --target wasm32-unknown-unknown` | 0 | Finished (ídem) |
+| `cargo check -p makepad-widgets --target aarch64-linux-android` | 0 | Finished (ídem) |
+| `cargo test -p makepad-platform --lib` | 0 | 683 passed sobre `7dd984bb4` (1 failed antes de W4: el choque de ids) |
+| `cargo test -p makepad-platform --test no_temp_dir_on_web` | 0 | 2 passed |
+| `cargo test -p makepad-hal --test hal` | 0 | 31 passed |
+| `cargo test -p cargo-makepad` | 101 | 81 passed, **1 failed**: `desktop_bundle::tests::a_folder_install_gets_a_launcher_entry` compara una ruta Linux con `/` y en Windows sale `\`. Fichero intacto desde `15cf31c3a` (main) y ya fallaba en `v4/android`: no es nuestro |
+| `brasa-web-spike --features puente-js` construido con el `cargo-makepad` reinstalado, en Chrome 158 headless | 0 | vara 3 (`oraculo-puente-js-web.cjs --fork ../makepad-v4`) 40 ok, sin excepciones; vara 2 (`MAKEPAD_FORK=… puente-js-en-el-pin.sh --rev 7dd984bb4`) 0 |
+
+**`cargo-makepad` de v4**: reinstalado desde la base fusionada,
+`cargo install --locked --path W:/proyectos/makepad-v4/tools/cargo_makepad --root W:/herramientas/cargo-makepad-v4 --force`.
+El binario queda en `W:\herramientas\cargo-makepad-v4\bin\cargo-makepad.exe` y lleva grabado
+`W:\proyectos\makepad-v4` (de ahí lee el Java en cada build de APK): está atado a ESTE clon y a
+la rama que tenga sacada.
+
+⚠ `Brasa-t10-android` y `Brasa-t10-c119` (ramas empujadas y limpias) parchean makepad por ruta
+a `../makepad-v4-android` y `../makepad-v4-c119`, que ya no existen: no compilan hasta
+reapuntarlos a `../makepad-v4` o retirarlos.

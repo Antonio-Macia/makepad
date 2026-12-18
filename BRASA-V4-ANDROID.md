@@ -50,14 +50,14 @@ Brasa sale `ESTADO: verde` en Windows.
    `W:\herramientas\cargo\bin\cargo-makepad.exe`):
 
    ```
-   cargo install --path W:/proyectos/makepad-v4-android/tools/cargo_makepad \
+   cargo install --path W:/proyectos/makepad-v4/tools/cargo_makepad \
      --root W:/herramientas/cargo-makepad-v4 --locked --force
    ```
 
    Se llama con la ruta entera: `W:/herramientas/cargo-makepad-v4/bin/cargo-makepad.exe makepad
    android …`. ⚠ El Java NO va dentro del binario: lo lee en cada build de
    `<antepasado del cwd>/tools/cargo_makepad` y si no, del `CARGO_MANIFEST_DIR` con el que se
-   compiló (hoy `W:\proyectos\makepad-v4-android`). Así que **el binario está atado a su árbol**:
+   compiló (desde el 18-12, tras juntar `v4/android` en `brasa-base-v4`, `W:\proyectos\makepad-v4`; antes `makepad-v4-android`, retirado). Así que **el binario está atado a su árbol**:
    si ese árbol cambia de rama, la APK cambia de Java sin reinstalar nada. Al fusionar
    `v4/android` en `brasa-base-v4`, reinstalar desde `W:\proyectos\makepad-v4`. Eso es lo que
    mató la app del ensayo con `JNI_ERR` (Java de makepad-v3 con Rust de main).
