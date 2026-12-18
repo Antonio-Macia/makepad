@@ -1097,6 +1097,17 @@ impl ScriptHook for TextInput {
 }
 
 impl TextInput {
+    /// Sets what assistive technology calls this control (its accessible name) and redraws
+    /// it so the name reaches the accessibility tree. Same effect as writing the `a11y_name`
+    /// field from the DSL, without evaluating a script. A declared `a11y: {label}` is applied
+    /// after it and still wins.
+    pub fn set_a11y_name(&mut self, cx: &mut Cx, name: &str) {
+        if self.a11y_name.as_ref() != name {
+            self.a11y_name.set(name);
+            self.draw_bg.redraw(cx);
+        }
+    }
+
     fn emit_change(&mut self, cx: &mut Cx, uid: WidgetUid) {
         cx.widget_action(uid, TextInputAction::Changed(self.text.clone()));
         if let Some(handler) = self.on_change.as_object() {
@@ -4234,6 +4245,13 @@ impl Widget for TextInput {
 }
 
 impl TextInputRef {
+    /// See [`set_a11y_name`](Self::set_a11y_name) on the widget itself.
+    pub fn set_a11y_name(&self, cx: &mut Cx, name: &str) {
+        if let Some(mut inner) = self.borrow_mut() {
+            inner.set_a11y_name(cx, name);
+        }
+    }
+
     /// See [`TextInput::add_mark`].
     pub fn add_mark(&self, cx: &mut Cx, start: usize, end: usize, kind: TextMarkKind) {
         if let Some(mut inner) = self.borrow_mut() {

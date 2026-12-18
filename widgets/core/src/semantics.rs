@@ -307,4 +307,28 @@ mod tests {
             assert_eq!(input.text(), "aβ🦀");
         });
     }
+
+    /// `set_a11y_name` on a Button and on a TextInput reaches the node they publish.
+    /// MUTATION (declared): dropping the `a11y_name.set` in `Button::set_a11y_name` turns it red
+    /// (the names stay "disk" and "").
+    #[test]
+    fn set_a11y_name_names_the_published_node() {
+        crate::test_cx::on_test_cx(|| {
+            let mut cx = crate::test_cx::checkout_test_cx(crate::script_mod);
+            let (mut button, mut input) = cx.with_vm(|vm| {
+                let button = script_eval!(vm, {use mod.widgets.* Button{text: "disk"}});
+                let input = script_eval!(vm, {use mod.widgets.* TextInput{}});
+                (crate::button::Button::script_from_value(vm, button), crate::text_input::TextInput::script_from_value(vm, input))
+            });
+            let name = |w: &dyn Widget, cx: &Cx| {
+                let mut node = a11y_tree::Node::default();
+                w.semantics(cx, &mut node);
+                node.name.clone()
+            };
+            assert_eq!((name(&button, &cx).as_str(), name(&input, &cx).as_str()), ("disk", ""));
+            button.set_a11y_name(&mut cx, "Save");
+            input.set_a11y_name(&mut cx, "Email");
+            assert_eq!((name(&button, &cx).as_str(), name(&input, &cx).as_str()), ("Save", "Email"));
+        });
+    }
 }

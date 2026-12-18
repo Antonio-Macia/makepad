@@ -2070,6 +2070,17 @@ fn is_activation_key(key_code: KeyCode) -> bool {
 }
 
 impl Button {
+    /// Sets what assistive technology calls this control (its accessible name) and redraws
+    /// it so the name reaches the accessibility tree. Same effect as writing the `a11y_name`
+    /// field from the DSL, without evaluating a script. A declared `a11y: {label}` is applied
+    /// after it and still wins.
+    pub fn set_a11y_name(&mut self, cx: &mut Cx, name: &str) {
+        if self.a11y_name.as_ref() != name {
+            self.a11y_name.set(name);
+            self.draw_bg.redraw(cx);
+        }
+    }
+
     fn take_pointer_focus(&mut self, cx: &mut Cx) {
         let area = self.draw_bg.area();
         self.pointer_focus_pending = !cx.has_key_focus(area);
@@ -2373,6 +2384,13 @@ impl Button {
 }
 
 impl ButtonRef {
+    /// See [`set_a11y_name`](Self::set_a11y_name) on the widget itself.
+    pub fn set_a11y_name(&self, cx: &mut Cx, name: &str) {
+        if let Some(mut inner) = self.borrow_mut() {
+            inner.set_a11y_name(cx, name);
+        }
+    }
+
     /// See [`Button::clicked()`].
     pub fn clicked(&self, actions: &Actions) -> bool {
         self.borrow().is_some_and(|inner| inner.clicked(actions))
