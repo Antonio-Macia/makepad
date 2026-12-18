@@ -261,6 +261,24 @@ fn load_file_direct(abs_path: &str) -> Option<Result<Rc<Vec<u8>>, String>> {
     }
 }
 
+/// Looks for `dep_path` (`crate/file`) beside the executable, in `dir`:
+/// `<dir>/makepad/<dep_path>` first (the layout Android assets, the Apple bundle
+/// and wasm already use, so a packager that knows one knows them all), then
+/// `<dir>/<dep_path>` for the plain unzip-and-run case.
+///
+/// Without this, a desktop build finds its fonts and icons only on the machine
+/// that compiled it: paths resolve against the crate's `CARGO_MANIFEST_DIR`, fixed
+/// at build time, which does not exist anywhere else. The window opens and not one
+/// character appears, with no error. `dir` is a parameter so a test can use a
+/// temporary directory instead of the real executable's.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_resource_beside(dir: &std::path::Path, dep_path: &str) -> Option<Rc<Vec<u8>>> {
+    [dir.join("makepad").join(dep_path), dir.join(dep_path)]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .map(Rc::new)
+}
+
 #[cfg(target_arch = "wasm32")]
 fn web_resource_request_path(cx: &Cx, dep_path: &str) -> String {
     // Embedded resources use crate-relative keys, not deployment URLs. Resolve
@@ -457,6 +475,19 @@ impl Cx {
                         };
                         return;
                     }
+                    // Sin la ruta de compilación (otro ordenador, árbol movido): junto al
+                    // ejecutable. Se prueba DESPUÉS de la ruta absoluta, así que no cambia
+                    // nada de lo que ya funcionaba, y NO depende de ninguna variable de
+                    // compilación (`MAKEPAD_PACKAGE_DIR`): basta con dejar el árbol de
+                    // recursos al lado del binario.
+                    #[cfg(not(target_os = "android"))]
+                    if let Some(data) = res.dependency_path.as_deref().and_then(|dep_path| {
+                        let dir = crate::os::cx_native::exe_relative_path(".")?;
+                        read_resource_beside(&dir, dep_path)
+                    }) {
+                        res.data = CxScriptResourceData::Loaded(data);
+                        return;
+                    }
                 }
             }
 
@@ -568,6 +599,28 @@ impl Cx {
 #[cfg(test)]
 mod tests {
     use super::{font_policy_declares_path, web_resource_base_path};
+
+    #[test]
+    fn a_resource_is_found_beside_the_executable_when_the_build_path_is_gone() {
+        let base = std::env::temp_dir().join(format!("makepad-res-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("makepad/mycrate")).unwrap();
+        std::fs::create_dir_all(base.join("othercrate")).unwrap();
+        std::fs::write(base.join("makepad/mycrate/font.ttf"), b"under-makepad").unwrap();
+        std::fs::write(base.join("othercrate/icon.svg"), b"plain").unwrap();
+        // Same file in both layouts: `makepad/` wins.
+        std::fs::create_dir_all(base.join("both")).unwrap();
+        std::fs::create_dir_all(base.join("makepad/both")).unwrap();
+        std::fs::write(base.join("both/x.bin"), b"plain").unwrap();
+        std::fs::write(base.join("makepad/both/x.bin"), b"makepad").unwrap();
+
+        use super::read_resource_beside as beside;
+        assert_eq!(beside(&base, "mycrate/font.ttf").as_deref().map(|v| v.as_slice()), Some(&b"under-makepad"[..]));
+        assert_eq!(beside(&base, "othercrate/icon.svg").as_deref().map(|v| v.as_slice()), Some(&b"plain"[..]));
+        assert_eq!(beside(&base, "both/x.bin").as_deref().map(|v| v.as_slice()), Some(&b"makepad"[..]));
+        assert!(beside(&base, "nope/none.ttf").is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn windows_built_manifest_paths_resolve_to_web_dependency_paths() {
