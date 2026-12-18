@@ -399,6 +399,20 @@ unsafe extern "system" fn key_down(_: *mut JNIEnv, _: jclass, code: jint, meta: 
 }
 unsafe extern "system" fn key_up(_: *mut JNIEnv, _: jclass, code: jint, meta: jint) { boost_frame_rate(); Shared::global().emit(clock_ns(), |q, id| q.key_up(id, key(code), mods(meta))); }
 unsafe extern "system" fn back(_: *mut JNIEnv, _: jclass) { boost_frame_rate(); Shared::global().emit(clock_ns(), |q, id| q.back_pressed(id)); }
+/// `MakepadActivity.onAppOpen`: a VIEW Intent's URI (a deep link, a file) or a shared text, at
+/// launch or later. Brasa fork, T10.4: main's Java calls this native and no HAL module
+/// registered it, so the first `am start -a VIEW -d <uri>` killed the app with
+/// `UnsatisfiedLinkError` (measured on the S9+, 18-12-2026). The other backends already send
+/// `AppOpen`; this is the same event: a path is a `drag_item::FILE`, anything else a string
+/// (Cx reads it as a URL). `at_launch` changes nothing here: Cx keeps an AppOpen that comes
+/// before the app is ready (`app_open::post`).
+unsafe extern "system" fn app_open(env: *mut JNIEnv, _: jclass, item: jstring, is_path: jboolean, _at_launch: jboolean) {
+    let item = reg::string(env, item);
+    if item.is_empty() { return; }
+    let kind = if is_path != 0 { crate::types::input::drag_item::FILE } else { crate::types::input::drag_item::STRING };
+    let payload = crate::buffers::pack_drag_items(&[(kind, item.as_str())]);
+    Shared::global().emit(clock_ns(), |q, _| q.app_open(1, &payload));
+}
 /// `MakepadActivity.onActivityResult` for every request that is not a file dialog (camera by
 /// intent, sharing, the device credential, keystore signing). Brasa fork, parches 20+33: upstream
 /// leaves `//% MAIN_ACTIVITY_ON_ACTIVITY_RESULT` there and nothing fills it, so a
@@ -800,6 +814,7 @@ pub fn native_methods() -> Vec<(&'static str, &'static str, *mut c_void)> {
         ("initChoreographer", "(FI)V", choreographer as *mut c_void),
         ("onBackPressed", "()V", back as *mut c_void),
         ("onActivityResult", "(IILjava/lang/String;)V", activity_result as *mut c_void),
+        ("onAppOpen", "(Ljava/lang/String;ZZ)V", app_open as *mut c_void),
         ("onBackGesture", "(IFFFIJ)V", back_gesture as *mut c_void),
         ("surfaceOnSurfaceCreated", "(Landroid/view/Surface;)V", surface_created as *mut c_void),
         ("surfaceOnSurfaceChanged", "(Landroid/view/Surface;II)V", surface_changed as *mut c_void),
