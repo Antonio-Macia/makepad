@@ -412,6 +412,12 @@ hal_events! {
     A11yLookup = 161, a11y_lookup { seq: u32, query: rng };
     /// World-tracked camera session status (`ar_state`).
     ArState = 165, ar_state { state: u32, code: i32 };
+    /// Android: the answer to an `Activity.startActivityForResult` that is not a file dialog
+    /// (those go to `DialogResult`): `request` and `result` are Java's `requestCode` and
+    /// `resultCode` (`RESULT_OK` = -1, `RESULT_CANCELED` = 0); `data_uri` is UTF-8
+    /// `Intent.getDataString()`, empty when the Intent carried none. Brasa fork (parches 20+33):
+    /// biometrics, the device credential and keystore signing wait on it.
+    ActivityResult = 166, activity_result { request: i32, result: i32, data_uri: rng };
     @latest
     /// The newest sample of the session's world-tracked camera.
     ArFrame = 164, ar_frame ArFrameInfo { seq: u64, time_ns: u64, tracking: u32, camera: XrEye, intrinsics: [f32; 4], image: [u32; 2], picture: u64, depth: crate::types::XrDepth, depth_confidence: u64 };

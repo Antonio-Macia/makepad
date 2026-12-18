@@ -827,6 +827,12 @@ impl Cx {
                 let screen = Rect { pos: dvec2(screen[0] as f64, screen[1] as f64), size: dvec2(screen[2] as f64, screen[3] as f64) };
                 self.call_event_handler(&Event::TrayClick(crate::tray::TrayClickEvent { tray: LiveId(tray), anchor, screen }))
             }
+            // Brasa fork (parches 20+33): `startActivityForResult` answers, Android only.
+            HalEvent::ActivityResult { request, result, data_uri } => self.call_event_handler(&Event::ActivityResult(crate::event::ActivityResult {
+                request_code: request,
+                result_code: result,
+                data_uri: String::from_utf8_lossy(data_uri).into_owned(),
+            })),
             HalEvent::NotifyClick { id } => self.call_event_handler(&Event::NotificationClick(crate::notification::NotificationClickEvent { id: LiveId(id) })),
 
             // ---- app

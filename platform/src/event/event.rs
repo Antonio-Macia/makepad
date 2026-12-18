@@ -29,6 +29,18 @@ use {
     },
 };
 
+/// Result of `Activity.startActivityForResult` on Android (Brasa fork, parches 20+33).
+///
+/// Arrives as `Event::ActivityResult`. `result_code` is `Activity.RESULT_OK` (-1) or
+/// `RESULT_CANCELED` (0); `data_uri` is `Intent.getDataString()`, or empty when the Intent
+/// carried no data. File dialogs never arrive here: they go to `FileDialog` as upstream wired them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityResult {
+    pub request_code: i32,
+    pub result_code: i32,
+    pub data_uri: String,
+}
+
 /// [`Event::ResourcesChanged`]: the changed files, absolute and lexically normalized (no `.` or
 /// `..`, not canonicalized: a live session's files may lie in a virtual folder with no real
 /// parent). Ask with [`Self::touches`] / [`Self::touches_under`], which normalize the same way.
@@ -366,6 +378,8 @@ pub enum Event {
 
     /// Permission check or request result
     PermissionResult(PermissionResult),
+    /// Result of a `startActivityForResult` on Android (Brasa fork).
+    ActivityResult(ActivityResult),
 
     /// A position fix from the platform location service
     /// (see [`Cx::start_location_updates`]).
@@ -541,6 +555,8 @@ impl Event {
             99 => "ArFrame",
             100 => "ArState",
             93 => "NativeLayer",
+            // 103 and not 71/77 as in the v3 fork: on main 71 is VideoTracksChanged and 77 Scan.
+            103 => "ActivityResult",
             _ => panic!(),
         }
     }
@@ -652,6 +668,7 @@ impl Event {
             Self::ArFrame(_) => 99,
             Self::ArState(_) => 100,
             Self::NativeLayer(_) => 93,
+            Self::ActivityResult(_) => 103,
 
             #[cfg(target_arch = "wasm32")]
             Self::ToWasmMsg(_) => 55,
