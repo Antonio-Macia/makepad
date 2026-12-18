@@ -242,6 +242,7 @@ fn format_name(format: &TextureFormat) -> &'static str {
         TextureFormat::VecArrayMipBGRAu8_32 { .. } => "VecArrayMipBGRAu8_32",
         TextureFormat::VecArrayMipCompressed { .. } => "VecArrayMipCompressed",
         TextureFormat::VecRGBAf32 { .. } => "VecRGBAf32",
+        TextureFormat::VecRGBAf16 { .. } => "VecRGBAf16",
         TextureFormat::VecRu8 { .. } => "VecRu8",
         TextureFormat::VecRGu8 { .. } => "VecRGu8",
         TextureFormat::VecRf32 { .. } => "VecRf32",
@@ -287,7 +288,7 @@ fn texel_size(format: &TextureFormat) -> u64 {
         | TextureFormat::DepthD32 { .. }
         | TextureFormat::DepthD32Sampled { .. } => 4,
         TextureFormat::VecMipRGBAf32 { .. } | TextureFormat::VecRGBAf32 { .. } | TextureFormat::RenderRGBAf32 { .. } => 16,
-        TextureFormat::RenderRGBAf16 { .. } => 8,
+        TextureFormat::RenderRGBAf16 { .. } | TextureFormat::VecRGBAf16 { .. } => 8,
         TextureFormat::VecRu8 { .. } | TextureFormat::RenderRu8 { .. } => 1,
         TextureFormat::VecRGu8 { .. } | TextureFormat::RenderRf16 { .. } => 2,
         _ => 0,

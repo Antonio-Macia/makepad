@@ -804,6 +804,15 @@ impl Cx {
                             }),
                         });
                     }
+                    // El lado JS aún no tiene mensaje de half float: se dice en vez de
+                    // caer mudo en `_ => return` (fork d4ddfec61).
+                    TextureFormat::VecRGBAf16 { .. } => {
+                        crate::error!(
+                            "VecRGBAf16 textures are not supported on WebGL yet; texture {} is not uploaded",
+                            texture_id.0
+                        );
+                        return;
+                    }
                     _ => return,
                 }
                 if textures[texture_id].discard_cpu_after_upload {
