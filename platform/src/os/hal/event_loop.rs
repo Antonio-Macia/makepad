@@ -1294,12 +1294,15 @@ impl Cx {
             cache_path: params.cache_path,
             data_path: params.data_path,
             density: params.density as f64,
+            font_scale: params.font_scale as f64,
             is_emulator: params.emulator,
             has_xr_mode: self.xr_display(),
             android_version: params.android_version,
             build_number: params.build_number,
             night_mode: params.night_mode,
         });
+        // Brasa fork, parche 22: the same value, where widgets look for it on every platform
+        self.display_context.text_scale = params.font_scale as f64;
     }
 }
 

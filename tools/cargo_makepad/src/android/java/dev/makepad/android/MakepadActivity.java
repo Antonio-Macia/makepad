@@ -2026,6 +2026,12 @@ public class MakepadActivity
         String cache_path = this.getCacheDir().getAbsolutePath();
         String data_path = this.getFilesDir().getAbsolutePath();
         float density = getResources().getDisplayMetrics().density;
+        // Fork de Brasa, parche 22 (D45): la escala de letra va APARTE de la densidad. Android tiene
+        // dos ajustes distintos, "tamano de pantalla" y "tamano de fuente", porque resuelven dos
+        // problemas distintos: cuanto cabe y si alguien lo puede LEER. Upstream declara fontScale
+        // en configChanges (llega a onConfigurationChanged, que vuelve a llamar aqui) pero no lo
+        // mandaba: quien sube la letra por la vista no veia cambio alguno.
+        float fontScale = getResources().getConfiguration().fontScale;
         boolean isEmulator = this.isEmulator();
         String androidVersion = Build.VERSION.RELEASE;
         String buildNumber = Build.DISPLAY;
@@ -2039,7 +2045,7 @@ public class MakepadActivity
             Log.e(LOG_TAG, "No package info for the app build: " + e);
         }
         boolean nightMode = isNightMode(getResources().getConfiguration());
-        MakepadNative.onAndroidParams(cache_path, data_path, density, isEmulator, androidVersion, buildNumber, appBuild, nightMode);
+        MakepadNative.onAndroidParams(cache_path, data_path, density, fontScale, isEmulator, androidVersion, buildNumber, appBuild, nightMode);
     }
 
     @Override

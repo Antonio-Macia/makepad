@@ -264,8 +264,9 @@ unsafe extern "system" fn focus(_: *mut JNIEnv, _: jclass, on: jboolean) {
     lock(&Shared::global().state).focused = on != 0;
     Shared::global().emit(clock_ns(), |q, id| { q.focus(id, on != 0); q.lifecycle(if on != 0 { lifecycle::FOCUS_GAINED } else { lifecycle::FOCUS_LOST }); });
 }
-unsafe extern "system" fn params(env: *mut JNIEnv, _: jclass, cache: jstring, data: jstring, density: jfloat, emulator: jboolean, version: jstring, build: jstring, app_build: jstring, night: jboolean) {
-    let params = AndroidParams { cache_path: reg::string(env, cache), data_path: reg::string(env, data), density: if density.is_finite() && density > 0. { density } else { 1. }, emulator: emulator != 0, android_version: reg::string(env, version), build_number: reg::string(env, build), app_build: reg::string(env, app_build), night_mode: night != 0, rotation: 0 };
+unsafe extern "system" fn params(env: *mut JNIEnv, _: jclass, cache: jstring, data: jstring, density: jfloat, font_scale: jfloat, emulator: jboolean, version: jstring, build: jstring, app_build: jstring, night: jboolean) {
+    // font_scale (Brasa fork, parche 22): never 0 nor NaN, a zero scale draws every glyph at nothing
+    let params = AndroidParams { cache_path: reg::string(env, cache), data_path: reg::string(env, data), density: if density.is_finite() && density > 0. { density } else { 1. }, font_scale: if font_scale.is_finite() && font_scale > 0. { font_scale } else { 1. }, emulator: emulator != 0, android_version: reg::string(env, version), build_number: reg::string(env, build), app_build: reg::string(env, app_build), night_mode: night != 0, rotation: 0 };
     // sent again on every configuration change (a new density after a fold or a display
     // change); the rotation comes on its own (onDisplayRotation), so keep the last one
     let mut state = lock(&Shared::global().state);
@@ -792,7 +793,7 @@ pub fn native_methods() -> Vec<(&'static str, &'static str, *mut c_void)> {
         ("activityOnStop", "()V", stop as *mut c_void),
         ("activityOnDestroy", "()V", destroy as *mut c_void),
         ("activityOnWindowFocusChanged", "(Z)V", focus as *mut c_void),
-        ("onAndroidParams", "(Ljava/lang/String;Ljava/lang/String;FZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", params as *mut c_void),
+        ("onAndroidParams", "(Ljava/lang/String;Ljava/lang/String;FFZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", params as *mut c_void),
         ("onNightModeChanged", "(Z)V", night_mode as *mut c_void),
         ("onDisplayRotation", "(I)V", display_rotation as *mut c_void),
         ("onAppHalBackend", "(Ljava/lang/String;)V", super::shell::app_hal_backend as *mut c_void),
