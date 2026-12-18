@@ -2628,6 +2628,16 @@ pub struct CxDrawList {
     /// `Overlay::end` sorts by (tier, `overlay_order`).
     pub overlay_tier: u8,
 
+    /// The window Overlay this list was last stored in as a sub-list (set by
+    /// `begin_overlay_*`). Lets the pointer test ask "is this overlay still
+    /// painted?" from the result of `Overlay::end`'s last flush.
+    pub overlay_parent: Option<DrawListId>,
+
+    /// Window-space rect inside which this overlay list hides what is painted
+    /// BELOW it from the pointer: hover, press, wheel and a new touch. Set with
+    /// `Cx::set_pointer_occluder`; read by `pointer_occluded` in `event/finger.rs`.
+    pub pointer_occluder: Option<Rect>,
+
     pub draw_list_uniforms: DrawListUniforms,
     /// Host-enforced scissor for this list and its descendants, in this list's logical
     /// coordinates before view_shift and view_transform. Retained across recordings.

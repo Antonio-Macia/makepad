@@ -177,6 +177,9 @@ pub struct Cx {
     pub keyboard: CxKeyboard,
     pub(crate) cancel_scopes: CxCancelScopes,
     pub fingers: CxFingers,
+    /// Overlay lists that declared a pointer occluder (see
+    /// `Cx::set_pointer_occluder`). Usually empty, or one or two entries.
+    pub(crate) pointer_occluders: Vec<crate::draw_list::DrawListId>,
     pub(crate) ime_area: Area,
     /// The innermost view being drawn that moves its content out from under the soft keyboard
     /// (like `KeyboardView`), by its widget uid, or 0 outside of all of them.
@@ -1130,6 +1133,7 @@ impl Cx {
             keyboard: Default::default(),
             cancel_scopes: Default::default(),
             fingers: Default::default(),
+            pointer_occluders: Vec::new(),
             drag_drop: Default::default(),
             file_dialogs: Default::default(),
             ime_area: Default::default(),
