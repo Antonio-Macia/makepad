@@ -844,6 +844,11 @@ impl CxA11y {
                             .max_by_key(|r| r.depth)
                             .map(|r| r.semantic_parent)
                     })
+                    // Last resort: the focus owner (or an alias of its Area) was pruned by
+                    // HIDDEN, which cuts the whole subtree out of the walk above. Announce
+                    // it on the nearest ancestor that is emitted, as for a node that merely
+                    // emits nothing, so a reader does not go silent on a hidden wrapper.
+                    .or_else(|| hidden_focus_anchor(tree, focus))
                     .unwrap_or(NodeId::NONE)
             };
             if let Some(rec) = tree.records.get_mut(&next_focus) {
@@ -935,6 +940,31 @@ impl CxA11y {
         }
         self.host_lookups_done.extend(std::mem::take(&mut self.host_snapshots));
     }
+}
+/// The nearest emitted ancestor of a focus owner that `HIDDEN` pruned from the tree.
+///
+/// A hidden node and everything under it are never marked reachable, so the ordinary focus
+/// search cannot see them. Their `parent` links survive in the records, though: climb from the
+/// (alive, unreachable) record whose area holds the key focus to the first record that is
+/// reachable and emitted. With several such records the lowest id wins, so the answer does not
+/// depend on `HashMap` order. `None` when nothing hidden holds the focus or no ancestor emits.
+fn hidden_focus_anchor(tree: &WindowTree, focus: Area) -> Option<NodeId> {
+    let start = tree
+        .records
+        .iter()
+        .filter(|(_, r)| r.alive && !r.reachable && r.area == focus)
+        .map(|(id, _)| *id)
+        .min()?;
+    let mut at = tree.records.get(&start)?.parent;
+    // Bounded by the record count: a parent cycle must end the climb, not hang the frame.
+    for _ in 0..tree.records.len() {
+        let rec = tree.records.get(&at)?;
+        if rec.reachable && emits(&rec.next) {
+            return Some(at);
+        }
+        at = rec.parent;
+    }
+    None
 }
 fn ancestor(tree: &WindowTree, candidate: NodeId, mut child: NodeId) -> bool {
     while !child.is_none() {
@@ -2033,6 +2063,38 @@ mod tests {
         assert_eq!(tree.node(NodeId(2)).unwrap().children, [NodeId(3)]);
         assert_eq!(tree.node(NodeId(3)).unwrap().children, [NodeId(4)]);
         assert!(b.suspended.is_empty());
+    }
+
+    /// MUTATION (declared): deleting the `.or_else(|| hidden_focus_anchor(..))` link in
+    /// `finish_frame` turns the focus assertion red (it comes out `NodeId::NONE`).
+    #[test]
+    fn focus_inside_a_hidden_subtree_is_announced_on_the_nearest_emitted_ancestor() {
+        let mut pool = CxDrawListPool::default();
+        let list = pool.alloc();
+        let area = Area::Rect(RectArea {
+            draw_list_id: list.id(),
+            rect_id: 0,
+            redraw_id: 1,
+        });
+        let mut b = active();
+        b.begin_frame();
+        let r = root(&mut b, WindowId(0, 1), 1, list.id());
+        let group = b.begin_node(2, Some(list.id()));
+        let hidden = b.begin_node(3, Some(list.id()));
+        let input = b.begin_node(4, Some(list.id()));
+        b.end_node(input, node(Role::TextField, "Edit"), area);
+        let mut wrapper = node(Role::Generic, "");
+        wrapper.states.insert(States::HIDDEN);
+        b.end_node(hidden, wrapper, Area::Empty);
+        b.end_node(group, node(Role::Group, "Field"), Area::Empty);
+        end_root(&mut b, r);
+        let u = finish(&mut b, area, |_| Some(1)).pop().unwrap();
+        assert_eq!(u.focus, NodeId::widget(2), "the hidden subtree's focus goes to its emitted ancestor");
+        assert!(u.nodes.iter().all(|n| n.id != NodeId::widget(4)), "the hidden control itself is still not emitted");
+        assert!(u.notifications.contains(&Notification::FocusChanged(NodeId::widget(2))));
+        // Nothing hidden holds the focus: no anchor.
+        let other = Area::Rect(RectArea { draw_list_id: list.id(), rect_id: 9, redraw_id: 1 });
+        assert_eq!(hidden_focus_anchor(&b.windows[&key(WindowId(0, 1))], other), None);
     }
 
     #[test]
