@@ -16,8 +16,33 @@ pub fn makepad_home() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
+        .unwrap_or_else(temp_dir)
         .join(".makepad")
+}
+
+/// `std::env::temp_dir()` that never panics.
+///
+/// On `wasm32-unknown-unknown` (the web build) std has no filesystem and
+/// `std::env::temp_dir()` panics with "no filesystem on this platform". Code that
+/// only wants a *name* for a fallback folder (the Makepad home without `HOME`, the
+/// screencap folder outside a checkout, the trace-log folder) used to call it at
+/// startup and killed the web app before its first frame (Brasa, 18-12-2026:
+/// `screen_cap::repo_screencap_dir` reached from `live_annotate::live_edits_dir`).
+/// There the path is only a name: every `std::fs` call on it fails with
+/// `Unsupported`, which those callers already handle as "folder not available".
+/// Elsewhere (WASI included) this is exactly `std::env::temp_dir()`.
+///
+/// Rule: production code in crates the web build links calls this, never
+/// `std::env::temp_dir` (gate: `platform/tests/no_temp_dir_on_web.rs`).
+pub fn temp_dir() -> PathBuf {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        PathBuf::from("/tmp")
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        std::env::temp_dir()
+    }
 }
 
 /// Where an app keeps its own per-user state under the Makepad home.

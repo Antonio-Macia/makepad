@@ -56,7 +56,7 @@ impl Cx {
 /// Default directory for trace artifacts that are too large for the log.
 pub fn trace_log_dir(topic: &str) -> std::path::PathBuf {
     #[allow(deprecated)]
-    let base = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
+    let base = std::env::home_dir().unwrap_or_else(crate::home::temp_dir);
     base.join(".makepad").join("logs").join(topic)
 }
 

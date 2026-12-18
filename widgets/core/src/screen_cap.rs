@@ -1332,7 +1332,7 @@ pub fn repo_screencap_dir() -> PathBuf {
     #[cfg(target_os = "android")]
     let starts: [Option<PathBuf>; 0] = [];
     screencap_dir_in(starts.into_iter().flatten()).unwrap_or_else(|| {
-        crate::makepad_platform::home::app_data_dir("screencap").unwrap_or_else(|| std::env::temp_dir().join("makepad-screencap"))
+        crate::makepad_platform::home::app_data_dir("screencap").unwrap_or_else(|| crate::makepad_platform::home::temp_dir().join("makepad-screencap"))
     })
 }
 
