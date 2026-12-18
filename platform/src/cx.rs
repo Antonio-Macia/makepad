@@ -461,7 +461,8 @@ pub struct CxRef(pub Rc<RefCell<Cx>>);
 pub struct CxDependency {
     pub data: Option<Result<Rc<Vec<u8>>, String>>,
 }
-#[derive(Clone, Debug, Default, Script, ScriptHook)]
+/// `Default` is written out (below), not derived: a derived one would put 0.0 in `font_scale`.
+#[derive(Clone, Debug, Script, ScriptHook)]
 pub struct AndroidParams {
     #[live]
     pub cache_path: String,
@@ -469,6 +470,16 @@ pub struct AndroidParams {
     pub data_path: String,
     #[live]
     pub density: f64,
+    /// The text size multiplier the user asked for in the system settings (1.0 = normal;
+    /// Android goes up to 2.0). Brasa fork, parche 22 (D45).
+    ///
+    /// Kept SEPARATE from `density` on purpose: Android has "display size" and "font size"
+    /// because they solve two problems, how much fits and whether anyone can READ it. Upstream
+    /// lists `fontScale` in the activity's `configChanges` but nothing read it, so raising it
+    /// changed nothing. Receiving it is NOT applying it: whoever lays text out multiplies by
+    /// it (also as `DisplayContext::text_scale`), because applying it changes every app's look.
+    #[live(1.0)]
+    pub font_scale: f64,
     #[live]
     pub is_emulator: bool,
     #[live]
@@ -481,6 +492,23 @@ pub struct AndroidParams {
     /// current: a switch while the app runs updates it and re-runs `script_mod`.
     #[live]
     pub night_mode: bool,
+}
+
+impl Default for AndroidParams {
+    fn default() -> Self {
+        Self {
+            cache_path: String::new(),
+            data_path: String::new(),
+            density: 0.0,
+            // the neutral multiplier, never zero (see the field)
+            font_scale: 1.0,
+            is_emulator: false,
+            has_xr_mode: false,
+            android_version: String::new(),
+            build_number: String::new(),
+            night_mode: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Script, ScriptHook)]

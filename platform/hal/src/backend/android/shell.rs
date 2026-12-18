@@ -13,6 +13,10 @@ pub struct AndroidParams {
     pub cache_path: String,
     pub data_path: String,
     pub density: f32,
+    /// The user's text size (`Configuration.fontScale`, 1.0 normal, up to 2.0), kept apart from
+    /// `density` on purpose: one is how much fits, the other whether it can be read. Brasa fork,
+    /// parche 22 (D45); never 0 (the JNI entry clamps it to 1).
+    pub font_scale: f32,
     pub emulator: bool,
     pub android_version: String,
     pub build_number: String,
@@ -24,7 +28,7 @@ pub struct AndroidParams {
     pub rotation: u32,
 }
 impl Default for AndroidParams {
-    fn default() -> Self { Self { cache_path: String::new(), data_path: String::new(), density: 1., emulator: false, android_version: String::new(), build_number: String::new(), app_build: String::new(), night_mode: false, rotation: 0 } }
+    fn default() -> Self { Self { cache_path: String::new(), data_path: String::new(), density: 1., font_scale: 1., emulator: false, android_version: String::new(), build_number: String::new(), app_build: String::new(), night_mode: false, rotation: 0 } }
 }
 
 pub(super) struct State {

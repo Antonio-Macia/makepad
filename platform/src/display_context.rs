@@ -45,7 +45,9 @@ pub enum NativeAppearance {
 
 /// The current context data relevant to adaptive views.
 /// Later to be expanded with more context data like platfrom information, accessibility settings, etc.
-#[derive(Clone, Debug, Default)]
+///
+/// `Default` is written out, not derived: see `text_scale`.
+#[derive(Clone, Debug)]
 pub struct DisplayContext {
     /// The event ID that last updated the display context
     pub updated_on_event_id: u64,
@@ -60,6 +62,27 @@ pub struct DisplayContext {
     pub system_bar_appearance: SystemBarAppearance,
     /// Set via [`crate::Cx::set_native_appearance`], `None` until the app first sets it.
     pub(crate) native_appearance: Option<NativeAppearance>,
+    /// The text size multiplier the user asked for in the OS settings (`1.0` normal; Android up
+    /// to `2.0`). Brasa fork, parche 22 (D45). SEPARATE from the screen density: "display size"
+    /// is how much fits, "font size" whether anyone can READ it. Widgets that lay text out
+    /// multiply their font size by it. `1.0` where the platform does not report it; NEVER `0.0`,
+    /// which scales every glyph to nothing with no error anywhere (hence the hand-written
+    /// `Default`).
+    pub text_scale: f64,
+}
+
+impl Default for DisplayContext {
+    fn default() -> Self {
+        Self {
+            updated_on_event_id: 0,
+            screen_size: Vec2d::default(),
+            safe_area_insets: SafeAreaInsets::default(),
+            system_bar_appearance: SystemBarAppearance::default(),
+            native_appearance: None,
+            // the neutral multiplier, not zero: see the field
+            text_scale: 1.0,
+        }
+    }
 }
 
 impl DisplayContext {
