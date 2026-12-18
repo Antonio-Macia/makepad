@@ -747,11 +747,24 @@ pub fn app_status_path(dir: &Path, app_name: &str) -> PathBuf {
 }
 
 /// Current Unix epoch time in milliseconds.
+///
+/// On the web std has no clock: `SystemTime::now()` panics on wasm32, and
+/// `LiveAnnotate::has_active_ai` reaches this on the first pointer query, so
+/// every web app died at startup (Brasa's `brasa-web-spike` in Chrome,
+/// 18-12-2026). There the page clock (`Date.now()`, via `Cx::time_now`) is the
+/// same epoch. Native keeps std's clock untouched.
 fn unix_now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    #[cfg(target_arch = "wasm32")]
+    {
+        (crate::makepad_platform::Cx::time_now() * 1000.0).max(0.0) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64
+    }
 }
 
 /// Generate a strictly unique live-edit id (`LE-<epoch_ms>`) and its timestamp.
