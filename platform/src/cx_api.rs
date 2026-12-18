@@ -2301,6 +2301,30 @@ impl Cx {
         self.mouse_cursor
     }
 
+    /// Gives the pointer back its arrow when it moved from a widget onto bare
+    /// background. Call it after a mouse move (or leave) has been dispatched and
+    /// `fingers.cycle_hover_area` has run.
+    ///
+    /// Why: the cursor is set by whoever handles the hover, and `hits` puts it back
+    /// to `Default` on every `FingerHoverIn` of a NEW area (event/finger.rs). But
+    /// going from a widget (say a button, which set `Hand`) to background that no
+    /// widget claims produces no HoverIn anywhere, so the OS kept the last cursor
+    /// for good. Resetting in each widget's `FingerHoverOut` is not the answer:
+    /// HoverOut of the area being left can run AFTER the HoverIn of the one being
+    /// entered (it depends on tree order) and would wipe the new cursor.
+    ///
+    /// Not touched while the mouse digit holds a capture: a drag keeps the cursor
+    /// it started with even when the pointer leaves every widget.
+    pub fn reset_cursor_if_nothing_hovered(&mut self) {
+        let mouse: DigitId = live_id!(mouse).into();
+        if self.fingers.find_hover_area(mouse) == Area::Empty
+            && !self.fingers.has_digit_capture(mouse)
+            && self.mouse_cursor != MouseCursor::Default
+        {
+            self.set_cursor(MouseCursor::Default);
+        }
+    }
+
     pub fn sweep_lock(&mut self, value: Area) {
         self.fingers.sweep_lock(value);
     }

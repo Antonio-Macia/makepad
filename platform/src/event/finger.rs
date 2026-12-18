@@ -841,6 +841,12 @@ impl CxFingers {
         self.captures.retain(|v| v.area != area);
     }
 
+    /// Whether `digit_id` currently has a capture (a press that owns it), without
+    /// needing `&mut`. Read by `Cx::reset_cursor_if_nothing_hovered`.
+    pub(crate) fn has_digit_capture(&self, digit_id: DigitId) -> bool {
+        self.captures.iter().any(|v| v.digit_id == digit_id)
+    }
+
     pub(crate) fn find_digit_capture(&mut self, digit_id: DigitId) -> Option<&mut CxDigitCapture> {
         self.captures.iter_mut().find(|v| v.digit_id == digit_id)
     }
@@ -4006,5 +4012,63 @@ mod occluder_liveness_tests {
         cx.set_pointer_occluder(popup.id(), None);
         assert!(!pointer_occluded(&cx, area_in(main.id()), dvec2(50.0, 50.0)));
         assert!(cx.pointer_occluders.is_empty());
+    }
+}
+
+/// `Cx::reset_cursor_if_nothing_hovered`: the arrow comes back when the pointer
+/// leaves a widget for bare background, and only then.
+///
+/// MUTATIONS (2026-12-18, run): dropping the `has_digit_capture` condition turns
+/// `a_captured_mouse_keeps_its_cursor` RED; dropping the call-body (`set_cursor`)
+/// turns `bare_background_gets_the_arrow_back` RED. Not seen on screen: the real
+/// cursor shape needs a mouse and a window.
+#[cfg(test)]
+mod cursor_reset_tests {
+    use super::*;
+    use crate::area::InstanceArea;
+    use crate::cursor::MouseCursor;
+
+    fn some_area(cx: &mut Cx) -> Area {
+        let list = cx.draw_lists.alloc();
+        let area = Area::Instance(InstanceArea {
+            draw_list_id: list.id(),
+            draw_item_id: 0,
+            instance_offset: 0,
+            instance_count: 1,
+            redraw_id: 1,
+        });
+        std::mem::forget(list); // keep the slot alive for the test's duration
+        area
+    }
+
+    #[test]
+    fn bare_background_gets_the_arrow_back() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        cx.set_cursor(MouseCursor::Hand);
+        cx.reset_cursor_if_nothing_hovered();
+        assert_eq!(cx.mouse_cursor(), MouseCursor::Default);
+    }
+
+    #[test]
+    fn a_hovered_area_keeps_whatever_cursor_it_set() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mouse: DigitId = live_id!(mouse).into();
+        let area = some_area(&mut cx);
+        cx.fingers.new_hover_area(mouse, area);
+        cx.fingers.cycle_hover_area(mouse);
+        cx.set_cursor(MouseCursor::Hand);
+        cx.reset_cursor_if_nothing_hovered();
+        assert_eq!(cx.mouse_cursor(), MouseCursor::Hand);
+    }
+
+    #[test]
+    fn a_captured_mouse_keeps_its_cursor() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mouse: DigitId = live_id!(mouse).into();
+        let area = some_area(&mut cx);
+        cx.fingers.capture_digit(mouse, area, Area::Empty, 0.0, dvec2(0.0, 0.0));
+        cx.set_cursor(MouseCursor::Hand);
+        cx.reset_cursor_if_nothing_hovered();
+        assert_eq!(cx.mouse_cursor(), MouseCursor::Hand);
     }
 }

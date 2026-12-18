@@ -419,6 +419,7 @@ impl Cx {
                     self.dpi_override_scale(&mut e.abs, e.window_id);
                     self.call_event_handler(&Event::MouseMove(e.into()));
                     self.fingers.cycle_hover_area(live_id!(mouse).into());
+                    self.reset_cursor_if_nothing_hovered();
                     self.fingers.switch_captures();
                 }
 

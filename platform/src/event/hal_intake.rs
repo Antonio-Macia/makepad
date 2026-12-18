@@ -261,6 +261,7 @@ impl Cx {
                     self.drag_drop.cycle_drag();
                 }
                 self.fingers.cycle_hover_area(live_id!(mouse).into());
+                self.reset_cursor_if_nothing_hovered();
                 self.fingers.switch_captures();
             }
             HalEvent::MouseCancel { window, x, y, button, mods } => {
@@ -319,6 +320,7 @@ impl Cx {
                     handled: Cell::new(Default::default()),
                 }));
                 self.fingers.cycle_hover_area(live_id!(mouse).into());
+                self.reset_cursor_if_nothing_hovered();
                 self.fingers.switch_captures();
             }
             HalEvent::Scroll { window, x, y, dx, dy, mods, precise, phase } => {

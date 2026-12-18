@@ -1031,6 +1031,7 @@ impl Cx {
             handled: Cell::new(Area::Empty),
         }));
         self.fingers.cycle_hover_area(live_id!(mouse).into());
+        self.reset_cursor_if_nothing_hovered();
         self.fingers.switch_captures();
     }
 
@@ -1236,6 +1237,7 @@ impl Cx {
                     handled: Cell::new(Area::Empty),
                 }));
                 self.fingers.cycle_hover_area(live_id!(mouse).into());
+                self.reset_cursor_if_nothing_hovered();
                 self.fingers.switch_captures();
             }
             StudioToApp::MouseCancel(e) => {
