@@ -555,8 +555,9 @@ impl Event {
             99 => "ArFrame",
             100 => "ArState",
             93 => "NativeLayer",
-            // 103 and not 71/77 as in the v3 fork: on main 71 is VideoTracksChanged and 77 Scan.
-            103 => "ActivityResult",
+            // 104 and not 71/77 as in the v3 fork: on main 71 is VideoTracksChanged and 77 Scan;
+            // and not 103, which the web's AppJsResult (Brasa's JS bridge) took first.
+            104 => "ActivityResult",
             _ => panic!(),
         }
     }
@@ -668,7 +669,7 @@ impl Event {
             Self::ArFrame(_) => 99,
             Self::ArState(_) => 100,
             Self::NativeLayer(_) => 93,
-            Self::ActivityResult(_) => 103,
+            Self::ActivityResult(_) => 104,
 
             #[cfg(target_arch = "wasm32")]
             Self::ToWasmMsg(_) => 55,
