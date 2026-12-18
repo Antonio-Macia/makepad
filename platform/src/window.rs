@@ -553,6 +553,13 @@ pub struct ScriptWindowHandle {
     pub topmost: bool,
     #[live]
     pub transparent: bool,
+    /// Ask for a back buffer with 10 bits per channel instead of 8, in the same
+    /// sRGB (SDR) colour space: what is drawn looks the same, gradients lose
+    /// their banding. Read only when the window is created. D3D11 only for now;
+    /// where it is refused, or the platform has no 10-bit chain yet, the window
+    /// stays at 8 bits and the log says so (Brasa C119, fork 499e9e41d).
+    #[live]
+    pub deep_color: bool,
     #[live(WindowBackdrop::None)]
     pub backdrop: WindowBackdrop,
     #[live(1.0)]
@@ -639,6 +646,11 @@ impl ScriptHook for ScriptWindowHandle {
         }
         if !cx.windows[window_id].is_created {
             cx.windows[window_id].wayland_decorations = self.wayland_decorations;
+        }
+        // A back-buffer format is chosen with the swap chain; after that it
+        // would mean rebuilding it, so it is a creation-time option.
+        if !cx.windows[window_id].is_created {
+            cx.windows[window_id].create_deep_color = self.deep_color;
         }
         if cx.windows[window_id].window_visuals() != visuals {
             cx.windows[window_id].transparent = visuals.transparent;
@@ -1022,6 +1034,9 @@ pub struct CxWindow {
     pub create_inner_size: Option<Vec2d>,
     pub create_icon: Option<WindowIcon>,
     pub create_app_id: String,
+    /// `window.deep_color` as it was when the window was created: sent to the
+    /// HAL as bit 1 of the window visuals (`visuals_bits`).
+    pub create_deep_color: bool,
     pub kind_id: usize,
     pub dpi_override: Option<f64>,
     pub os_dpi_factor: Option<f64>,
@@ -1083,6 +1098,7 @@ impl Default for CxWindow {
             create_inner_size: None,
             create_icon: None,
             create_app_id: String::default(),
+            create_deep_color: false,
             kind_id: 0,
             dpi_override: None,
             os_dpi_factor: None,
@@ -1692,6 +1708,7 @@ mod tests {
                 dpi_override: Some(2.0),
                 topmost: false,
                 transparent: true,
+                deep_color: false,
                 backdrop: WindowBackdrop::Blur,
                 backdrop_intensity: 0.5,
                 macos: MacosWindowConfig::floating_panel(),

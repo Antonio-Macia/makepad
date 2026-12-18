@@ -139,6 +139,8 @@ pub fn dxgi(format: u32) -> Option<Fmt> {
         format::R8 => plain(DXGI_FORMAT_R8_UNORM),
         format::RG8 => plain(DXGI_FORMAT_R8G8_UNORM),
         format::RGBA16F => plain(DXGI_FORMAT_R16G16B16A16_FLOAT),
+        // R10G10B10A2_UNORM (24): the constant is not in the generated bindings
+        format::RGB10A2 => plain(DXGI_FORMAT(24)),
         format::RGBA32F => plain(DXGI_FORMAT_R32G32B32A32_FLOAT),
         format::R32F => plain(DXGI_FORMAT_R32_FLOAT),
         format::RG16F => plain(DXGI_FORMAT_R16G16_FLOAT),

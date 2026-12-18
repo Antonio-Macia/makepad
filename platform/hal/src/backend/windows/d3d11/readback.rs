@@ -115,7 +115,8 @@ impl D3d11 {
         let s = world.session_mut(sid)?;
         let id = window.or_else(|| s.windows.keys_of(sid).into_iter().next())?;
         let t = self.window_image(s, id)?;
-        if !matches!(t.desc.format, format::BGRA8 | format::RGBA8) {
+        // a deep_color window's R10G10B10A2 comes down to 8 bits on completion
+        if !matches!(t.desc.format, format::BGRA8 | format::RGBA8 | format::RGB10A2) {
             return None;
         }
         let staged = self.stage(&t, [0, 0, t.desc.w, t.desc.h]).ok()?;

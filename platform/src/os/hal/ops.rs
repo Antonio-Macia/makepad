@@ -192,7 +192,7 @@ impl Cx {
         if let Some(state) = state {
             fb.w.window_state(id, state);
         }
-        fb.w.window_visuals(id, visuals.transparent as u32 | (visuals.backdrop as u32) << 8, [visuals.backdrop_intensity, 0.0, 0.0, 0.0]);
+        fb.w.window_visuals(id, visuals_bits(&visuals, window.create_deep_color), [visuals.backdrop_intensity, 0.0, 0.0, 0.0]);
         self.hal.windows.insert(window_id.0, super::HalWindow::default());
         // the OS-drawn parts of a new window look like the others'
         if let Some(appearance) = self.display_context.native_appearance {
@@ -479,7 +479,9 @@ impl Cx {
                     self.hal.frames.w.window_title(hal_window_id(w), sid);
                 }
                 CxOsOp::SetWindowVisuals(w, v) => {
-                    self.hal.frames.w.window_visuals(hal_window_id(w), v.transparent as u32 | (v.backdrop as u32) << 8, [v.backdrop_intensity, 0.0, 0.0, 0.0])
+                    // deep_color rides along: the HAL reads the whole word each time
+                    let deep = self.windows[w].create_deep_color;
+                    self.hal.frames.w.window_visuals(hal_window_id(w), visuals_bits(&v, deep), [v.backdrop_intensity, 0.0, 0.0, 0.0])
                 }
                 CxOsOp::SetWindowDpiOverride(w, dpi_override) => {
                     self.hal.frames.w.window_dpi_override(hal_window_id(w), dpi_override.and_then(crate::window::CxWindow::valid_dpi_factor).unwrap_or(0.0));
@@ -981,4 +983,14 @@ mod tests {
             assert_eq!(states, sent, "a window shown in state {shown} reopens with these window states");
         }
     }
+}
+
+/// The HAL's `WindowVisuals` word: bit 0 transparent, bit 1 deep colour (a 10-bit window
+/// image and swapchain, `window.deep_color`; only D3D11 reads it), bits 8.. the backdrop.
+/// The creation-time deep colour is sent with every visuals change, since the HAL takes
+/// the whole word each time and a later change must not switch it off.
+/// Off Windows the bit is not sent: Android reads `visuals & 0xff` as see-through.
+fn visuals_bits(v: &crate::window::WindowVisuals, deep_color: bool) -> u32 {
+    let deep_color = deep_color && cfg!(target_os = "windows");
+    v.transparent as u32 | (deep_color as u32) << 1 | (v.backdrop as u32) << 8
 }

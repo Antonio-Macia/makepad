@@ -172,6 +172,10 @@ pub struct Native {
     pub alive: AtomicBool,
     /// transparent or with a system backdrop: its pixels' alpha shows what is behind
     pub see_through: AtomicBool,
+    /// `window.deep_color` (visuals bit 1): the window's retained image and swapchain are
+    /// R10G10B10A2 instead of BGRA8. Cleared by the swapchain when 10 bits are refused (or
+    /// the window composes through surfaces), so the window falls back to 8 bits.
+    pub deep_color: AtomicBool,
 }
 
 impl Native {
@@ -478,7 +482,7 @@ impl Shared {
 
     fn register(&self, key: Key, hwnd: HWND, popup: bool) -> Arc<Native> {
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
-        let native = Arc::new(Native { hwnd: hwnd.0 as usize, pixels: AtomicU64::new(0), token, popup, alive: AtomicBool::new(true), see_through: AtomicBool::new(false) });
+        let native = Arc::new(Native { hwnd: hwnd.0 as usize, pixels: AtomicU64::new(0), token, popup, alive: AtomicBool::new(true), see_through: AtomicBool::new(false), deep_color: AtomicBool::new(false) });
         lock(&self.natives).insert(key, native.clone());
         native
     }

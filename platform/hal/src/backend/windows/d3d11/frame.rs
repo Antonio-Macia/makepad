@@ -273,6 +273,14 @@ impl D3d11 {
         if w == 0 || h == 0 || w > u16::MAX as u32 || h > u16::MAX as u32 {
             return;
         }
+        // the ring is BGRA8 (what the sinks read) and CopySubresourceRegion does not convert:
+        // a `deep_color` window (R10G10B10A2) is not captured, and that is said once
+        if image.desc.format != format::BGRA8 {
+            if !std::mem::replace(&mut self.deep_capture_logged, true) {
+                eprintln!("[hal-d3d11] window {window:?}: no capture of a {} window image (deep_color)", format::name(image.desc.format));
+            }
+            return;
+        }
         // the ring's own reference is the only one: free to reuse
         let free = |t: &ID3D11Texture2D| unsafe {
             makepad_windows_sys::core::add_ref(t.as_raw());
@@ -336,13 +344,20 @@ impl D3d11 {
     /// windows copy it into the swapchain).
     fn window_storage(&mut self, s: &mut Session, target: Id, size: [u32; 2], now: u64) -> Result<Arc<Texture>, String> {
         let (sid, id) = self.window_key(s.id, target);
-        if let Some(t) = self.win.get(sid, id.index).filter(|t| t.gen == id.gen && [t.tex.desc.w, t.tex.desc.h] == size) {
+        // `window.deep_color` (Brasa C119): the window renders into R10G10B10A2 so its pixels
+        // keep 10 bits up to the swapchain, which is made in the image's format (`chain`). A
+        // 10-bit chain over an 8-bit image would add nothing, and CopySubresourceRegion does
+        // not convert between the two. The chain clears the flag when it cannot keep 10 bits,
+        // and then this image is remade at 8.
+        let deep = self.shell.and_then(|sh| sh.native((sid, id))).is_some_and(|n| !n.popup && n.deep_color.load(std::sync::atomic::Ordering::Acquire));
+        let fmt = if deep { format::RGB10A2 } else { format::BGRA8 };
+        if let Some(t) = self.win.get(sid, id.index).filter(|t| t.gen == id.gen && [t.tex.desc.w, t.tex.desc.h] == size && t.tex.desc.format == fmt) {
             if sid == s.id {
                 s.ledger.touch(Kind::Window, id.index, id.gen, s.frame, now);
             }
             return Ok(t.tex.clone());
         }
-        let tex = Texture::new(self.dev.clone(), TextureObj { format: format::BGRA8, w: size[0], h: size[1], depth: 1, mips: 1,
+        let tex = Texture::new(self.dev.clone(), TextureObj { format: fmt, w: size[0], h: size[1], depth: 1, mips: 1,
             usage: usage::RENDER_TARGET | usage::SAMPLED, bytes: 0, imported: false, uploaded: 0, lent: None })?;
         if sid == s.id {
             s.ledger.add(super::window_row(id, &tex, now, s.frame));
@@ -374,11 +389,12 @@ impl D3d11 {
     fn begin_compose(&mut self, key: (u32, Id), size: Option<[u32; 2]>) -> Option<Arc<Texture>> {
         let base = self.win.get(key.0, key.1.index).filter(|t| t.gen == key.1.gen)?.tex.clone();
         let [w, h] = size.unwrap_or([base.desc.w, base.desc.h]);
-        let fits = |c: &Tex| c.gen == key.1.gen && [c.tex.desc.w, c.tex.desc.h] == [w, h];
+        // the base's format: `copy_overlap` is a plain copy (a deep_color base is R10G10B10A2)
+        let fits = |c: &Tex| c.gen == key.1.gen && [c.tex.desc.w, c.tex.desc.h] == [w, h] && c.tex.desc.format == base.desc.format;
         let composed = match self.badged.get(&key.1.index)?.as_ref().filter(|c| fits(c)) {
             Some(c) => c.tex.clone(),
             None => {
-                let tex = Texture::new(self.dev.clone(), TextureObj { format: format::BGRA8, w, h, depth: 1, mips: 1,
+                let tex = Texture::new(self.dev.clone(), TextureObj { format: base.desc.format, w, h, depth: 1, mips: 1,
                     usage: usage::RENDER_TARGET | usage::SAMPLED, bytes: 0, imported: false, uploaded: 0, lent: None })
                     .map_err(|e| eprintln!("[hal-d3d11] badge layer image: {e}")).ok()?.in_pool(Pool::WindowCopies);
                 self.badged.insert(key.1.index, Some(Tex { gen: key.1.gen, tex: tex.clone() }));
