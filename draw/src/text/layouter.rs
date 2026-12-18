@@ -3866,4 +3866,76 @@ mod tests {
         assert_eq!(lru.pop_front().unwrap().text.as_str(), "d");
         assert!(lru.pop_front().is_none() && lru.front().is_none());
     }
+
+    /// Escribir árabe o hebreo en un `TextInput` cerraba la aplicación al
+    /// colocar el cursor ("byte range starts at 30 but ends at 28" en
+    /// `index_to_x_in_lpxs`): los glifos de un tramo de derecha a izquierda
+    /// salen con los `cluster` DECRECIENTES y el rango lógico de cada grupo
+    /// salía invertido.
+    ///
+    /// Este test pasa por el layouter REAL (bidi + rustybuzz + la ruta de
+    /// `TextInput`: `cursor_to_position` y `position_to_cursor`), así que lo que
+    /// mide es lo que ejecuta la aplicación, no una copia de la cuenta. La
+    /// fuente de prueba no trae árabe ni hebreo: los glifos son `.notdef`, pero
+    /// el orden visual y los clusters los decide el bidi, que es lo que provocaba
+    /// el pánico.
+    ///
+    /// Se comprobó contra `main` SIN ningún arreglo (el 2026-12-18): no entra en
+    /// pánico, porque el layouter reescrito de upstream ya ordena los grafemas
+    /// visuales (`get_visual_graphemes`). Queda como regresión.
+    #[test]
+    fn the_caret_in_arabic_and_hebrew_never_panics_and_stays_on_a_boundary() {
+        const TEXTS: &[&str] = &[
+            "مر",
+            "مرحبا بالعالم",
+            "שלום עולם",
+            "ab مر cd",
+            "abc שלום 123 def",
+            "مرحبا (2026)!",
+            "e\u{301}مر",
+            "hello",
+        ];
+        let mut layouter = real_font_layouter();
+        for text in TEXTS {
+            for options in [LayoutOptions::default(), wrapping_options(60.0)] {
+                let laidout = layout_text(&mut layouter, LATIN_FAMILY, text, options);
+                // Que el test no sea vacuo: los textos con letras árabes o
+                // hebreas tienen que haber salido con glifos de derecha a izquierda.
+                if text.chars().any(|c| ('\u{0590}'..='\u{06FF}').contains(&c)) {
+                    assert!(
+                        laidout.rows.iter().any(|row| row
+                            .glyphs
+                            .iter()
+                            .any(|g| g.direction == crate::text::shaper::Direction::Rtl)),
+                        "{text:?} no produjo glifos RTL"
+                    );
+                }
+                // Cada frontera de carácter, y los bytes de después del final.
+                for index in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+                    let cursor = super::Cursor { index, prefer_next_row: false };
+                    let position = laidout.cursor_to_position(cursor);
+                    assert!(position.x_in_lpxs.is_finite(), "{text:?} index {index}");
+                    let back = laidout.position_to_cursor(position);
+                    assert!(
+                        back.index <= text.len() && text.is_char_boundary(back.index),
+                        "{text:?}: index {index} came back as {}",
+                        back.index
+                    );
+                }
+                // Cualquier x, también fuera de la fila, tiene que resolverse a una frontera.
+                for row_index in 0..laidout.rows.len() {
+                    let mut x = -50.0;
+                    while x < laidout.size_in_lpxs.width + 50.0 {
+                        let cursor = laidout.position_to_cursor(super::CursorPosition { row_index, x_in_lpxs: x });
+                        assert!(
+                            cursor.index <= text.len() && text.is_char_boundary(cursor.index),
+                            "{text:?}: x {x} gave {}",
+                            cursor.index
+                        );
+                        x += 3.0;
+                    }
+                }
+            }
+        }
+    }
 }
