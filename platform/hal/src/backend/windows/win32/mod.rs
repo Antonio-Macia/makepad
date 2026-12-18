@@ -33,6 +33,7 @@ mod identity;
 mod ime;
 mod keys;
 mod process;
+mod synthetic_modifiers;
 pub use process::{activate_process, open_url};
 mod menu;
 mod rawinput;

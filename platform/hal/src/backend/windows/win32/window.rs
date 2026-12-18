@@ -5,7 +5,7 @@
 //! click or a caption drag, as on X11).
 
 use super::super::super::exec::OsCmd;
-use super::{a11y, appearance, clipboard, dialog, drag, identity, ime, keys, lock, log_enabled, menu, rawinput, tray, Key, Native, Op, Shared, WM_HAL_OPS};
+use super::{a11y, appearance, clipboard, dialog, drag, identity, ime, keys, lock, log_enabled, menu, rawinput, synthetic_modifiers, tray, Key, Native, Op, Shared, WM_HAL_OPS};
 use crate::backend::screen::{fit_window_rect_to_screens, Rect, Screen};
 use crate::types::*;
 use crate::Id;
@@ -195,19 +195,23 @@ fn apply_dark(hwnd: HWND) {
     appearance::apply_to_window(hwnd, system_dark().unwrap_or(false));
 }
 
+/// The modifiers held now: the real ones (`GetKeyState`) OR-ed with the synthetic ones of the
+/// test channel (`synthetic_modifiers`), which is off (all false) unless the process started with
+/// `MAKEPAD_SYNTHETIC_MODIFIERS=1`.
 fn modifiers() -> u32 {
+    let (s_control, s_shift, s_alt, s_logo) = synthetic_modifiers::decode(synthetic_modifiers::active());
     let down = |vk: VIRTUAL_KEY| unsafe { GetKeyState(vk.0 as i32) } as u16 & 0x8000 != 0;
     let mut m = 0;
-    if down(VK_SHIFT) {
+    if s_shift || down(VK_SHIFT) {
         m |= input::MOD_SHIFT;
     }
-    if down(VK_CONTROL) {
+    if s_control || down(VK_CONTROL) {
         m |= input::MOD_CONTROL;
     }
-    if down(VK_MENU) {
+    if s_alt || down(VK_MENU) {
         m |= input::MOD_ALT;
     }
-    if down(VK_LWIN) || down(VK_RWIN) {
+    if s_logo || down(VK_LWIN) || down(VK_RWIN) {
         m |= input::MOD_LOGO;
     }
     m
@@ -1244,6 +1248,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         None => {}
     }
+    // Test-only modifiers channel (see `synthetic_modifiers`). The id is 0 when the channel is off,
+    // and no message has id 0.
+    let synthetic_id = synthetic_modifiers::message_id();
+    if synthetic_id != 0 && msg == synthetic_id {
+        synthetic_modifiers::set(wparam.0 as u8);
+        return LRESULT(0);
+    }
     match msg {
         WM_GETOBJECT if lparam.0 as i32 == makepad_windows_sys::Win32::UI::Accessibility::UiaRootObjectId => {
             let key = w.recipient.get();
@@ -1527,6 +1538,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let vk = wparam.0 as u16;
             let key = keys::key_code(vk, lparam.0 & (1 << 24) != 0);
             let mods = modifiers();
+            // The synthetic modifiers live for one key press: releasing the key they were pressed
+            // with ends them, so a pilot that dies before posting its `0` cannot leave Ctrl stuck.
+            synthetic_modifiers::key_released(matches!(
+                key,
+                makepad_key_code::KeyCode::Control | makepad_key_code::KeyCode::Shift | makepad_key_code::KeyCode::Alt | makepad_key_code::KeyCode::Logo
+            ));
             // a release pairs with a press the app heard (not one the IME or a menu took)
             if set_forwarded(&w, vk, false) {
                 w.push(|q, id| q.key_up(id, key.to_index(), mods));
@@ -1553,8 +1570,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             };
             if let Some(text) = text.filter(|t| t.chars().next().is_some_and(|c| c >= ' ' && c != '\u{7f}')) {
                 // chords with Control/Alt type nothing (the app reads them as keys)
+                // A synthetic Ctrl/Alt/Win swallows the char TranslateMessage built from the REAL
+                // (unmodified) key state: a real Ctrl would have made it a control char.
                 let mods = modifiers();
-                if mods & input::MOD_CONTROL == 0 || mods & input::MOD_ALT != 0 {
+                if (mods & input::MOD_CONTROL == 0 || mods & input::MOD_ALT != 0)
+                    && !synthetic_modifiers::suppresses_char(synthetic_modifiers::active())
+                {
                     w.push(|q, id| q.text(id, input::text::TYPED, text.as_bytes(), 0));
                 }
             }
@@ -1563,4 +1584,25 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The wiring `synthetic_modifiers` cannot see by itself: `modifiers()`, what every key event
+    /// carries, ORs the synthetic bits in, and a non-modifier key release takes them out again.
+    /// (The real keyboard is not touched by the test, so the baseline is "nothing held".)
+    /// MUTATION declared: dropping the `s_control ||` term of `modifiers()` turns this red.
+    #[test]
+    fn synthetic_modifiers_reach_the_modifiers_every_key_event_carries() {
+        let _turn = synthetic_modifiers::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        synthetic_modifiers::set(0);
+        let baseline = modifiers();
+        synthetic_modifiers::set(synthetic_modifiers::BIT_CONTROL | synthetic_modifiers::BIT_SHIFT);
+        assert_eq!(modifiers() & (input::MOD_CONTROL | input::MOD_SHIFT), input::MOD_CONTROL | input::MOD_SHIFT);
+        assert_eq!(modifiers() & input::MOD_ALT, baseline & input::MOD_ALT, "only the bits set are added");
+        synthetic_modifiers::key_released(false);
+        assert_eq!(modifiers(), baseline, "the release of the key ends the press");
+    }
 }
