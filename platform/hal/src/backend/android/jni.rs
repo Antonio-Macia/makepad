@@ -398,6 +398,16 @@ unsafe extern "system" fn key_down(_: *mut JNIEnv, _: jclass, code: jint, meta: 
 }
 unsafe extern "system" fn key_up(_: *mut JNIEnv, _: jclass, code: jint, meta: jint) { boost_frame_rate(); Shared::global().emit(clock_ns(), |q, id| q.key_up(id, key(code), mods(meta))); }
 unsafe extern "system" fn back(_: *mut JNIEnv, _: jclass) { boost_frame_rate(); Shared::global().emit(clock_ns(), |q, id| q.back_pressed(id)); }
+/// `MakepadActivity.onActivityResult` for every request that is not a file dialog (camera by
+/// intent, sharing, the device credential, keystore signing). Brasa fork, parches 20+33: upstream
+/// leaves `//% MAIN_ACTIVITY_ON_ACTIVITY_RESULT` there and nothing fills it, so a
+/// `startActivityForResult` could be launched and its answer went nowhere, with no error to say so.
+/// The Intent travels as `getDataString()` and not as a `jobject` on purpose: it dies when
+/// `onActivityResult` returns, so keeping it would need a global reference freed from another thread.
+unsafe extern "system" fn activity_result(env: *mut JNIEnv, _: jclass, request: jint, result: jint, data_uri: jstring) {
+    let data_uri = reg::string(env, data_uri);
+    Shared::global().emit(clock_ns(), |q, _| q.activity_result(request, result, data_uri.as_bytes()));
+}
 /// `x`, `y` are surface pixels (NaN for the back button), `time` the uptime in milliseconds.
 unsafe extern "system" fn back_gesture(_: *mut JNIEnv, _: jclass, state: jint, x: jfloat, y: jfloat, progress: jfloat, edge: jint, time: jlong) { boost_frame_rate();
     let dpi = Shared::global().dpi() as f64;
@@ -788,6 +798,7 @@ pub fn native_methods() -> Vec<(&'static str, &'static str, *mut c_void)> {
         ("onAppHalBackend", "(Ljava/lang/String;)V", super::shell::app_hal_backend as *mut c_void),
         ("initChoreographer", "(FI)V", choreographer as *mut c_void),
         ("onBackPressed", "()V", back as *mut c_void),
+        ("onActivityResult", "(IILjava/lang/String;)V", activity_result as *mut c_void),
         ("onBackGesture", "(IFFFIJ)V", back_gesture as *mut c_void),
         ("surfaceOnSurfaceCreated", "(Landroid/view/Surface;)V", surface_created as *mut c_void),
         ("surfaceOnSurfaceChanged", "(Landroid/view/Surface;II)V", surface_changed as *mut c_void),
