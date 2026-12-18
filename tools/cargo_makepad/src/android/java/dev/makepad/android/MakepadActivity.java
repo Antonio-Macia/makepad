@@ -1392,6 +1392,19 @@ public class MakepadActivity
     // The newest instance, which the app runs in. An older one that's still closing (a launch
     // came while Back closed it) tells the app nothing more, so the app goes on in the new one.
     static MakepadActivity sCurrent;
+    // Fork de Brasa, parche 48 (T9.17k), sobre el `sCurrent` de upstream. `sCurrent` solo se
+    // asigna en onCreate, asi que no cubre este caso: el original A vivo, un Intent que no casa
+    // con la base de la tarea apila un duplicado B (sCurrent = B), y al cerrar B su onDestroy ve
+    // `sCurrent == this`, manda Destroy y apaga el bucle nativo que tambien servia a A (zombi).
+    // Dos reglas, solo en Java y sin tocar ninguna firma JNI:
+    //   1. Una instancia que vuelve a primer plano sin ser la actual se registra otra vez en
+    //      onStart (Android llama A.onStart ANTES que B.onStop/onDestroy al volver atras), asi
+    //      que cuando B muere ya esta "superada" y el `superseded` de upstream la silencia.
+    //   2. Red: aunque B siga siendo la actual (muere sin que A haya vuelto, p. ej. el sistema
+    //      la destruye en segundo plano), Destroy y la limpieza de red, que es estatica y
+    //      compartida, solo van con la ULTIMA instancia viva del proceso.
+    // Con una sola actividad (todas las apps de hoy) todo pasa exactamente igual que antes.
+    private static int sLiveActivities = 0;
     private volatile boolean mIsStarted = false;
 
     // Desired system-bar (status/navigation bar) icon tint, set from Rust via
@@ -1611,6 +1624,8 @@ public class MakepadActivity
             return;
         }
         sCurrent = this;
+        // parche 48, regla 2: se cuenta en cuanto la instancia existe para el nativo
+        sLiveActivities++;
         // the app's external files folder exists from the first start (the system makes it with
         // the app's ownership): what a developer drops in with adb (a fleet credential, a config)
         // is then readable by the app
@@ -1871,6 +1886,15 @@ public class MakepadActivity
     protected void onStart() {
         super.onStart();
         mIsStarted = true;
+        // parche 48, regla 1: onStart es lo primero al volver a primer plano, antes de onResume
+        // y antes de que exista la superficie nueva (surfaceCreated solo pasa con sCurrent).
+        // activityOnCreate con otra actividad ya registrada solo cambia la referencia global
+        // (jni.rs `create`) y avisa a makepad-android-state, que Brasa usa para sus JNI.
+        if (sCurrent != this && !mIsSwitchingActivity) {
+            Log.i(LOG_TAG, "onStart: re-registering with the native side (another MakepadActivity was current)");
+            sCurrent = this;
+            MakepadNative.activityOnCreate(this);
+        }
         restoreSurfaceViewForWarmResumeIfNeeded();
         MakepadNative.activityOnStart();
     }
@@ -1914,6 +1938,13 @@ public class MakepadActivity
         // Android recreates the activity right away for a config change the manifest doesn't
         // declare, and the running app moves over to the new one, so it must not shut down here.
         boolean isRecreating = isChangingConfigurations();
+        // parche 48, regla 2: con otra instancia viva en el proceso esta no apaga nada
+        sLiveActivities--;
+        boolean othersAlive = sLiveActivities > 0;
+        if (othersAlive && sCurrent == this && !isRecreating && !mIsSwitchingActivity) {
+            Log.i(LOG_TAG, "onDestroy: another MakepadActivity is still alive in this process; native loop kept running");
+            sCurrent = null;
+        }
         boolean superseded = sCurrent != this;
         unregisterPhysicalKeyboardListener();
         if (mLegacyImeProbe != null) {
