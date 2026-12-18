@@ -1163,6 +1163,8 @@ fn vec_image(format: &TextureFormat) -> Option<VecImage<'_>> {
             img(*width, *height, 0, VecLayout::Compressed { max_level: max_level.unwrap_or(0), layers: (*layers).max(1) }, d.as_slice())
         }
         TextureFormat::VecRGBAf32 { width, height, data: Some(d), .. } => img(*width, *height, 16, VecLayout::Plain, as_bytes(d)),
+        // binary16 bit patterns, 4 per pixel: the bytes go up as they are to RGBA16F
+        TextureFormat::VecRGBAf16 { width, height, data: Some(d), .. } => img(*width, *height, 8, VecLayout::Plain, as_bytes(d)),
         TextureFormat::VecRu8 { width, height, data: Some(d), .. } => img(*width, *height, 1, VecLayout::Plain, d),
         TextureFormat::VecRGu8 { width, height, data: Some(d), .. } => img(*width, *height, 2, VecLayout::Plain, d),
         TextureFormat::VecRf32 { width, height, data: Some(d), .. } => img(*width, *height, 4, VecLayout::Plain, as_bytes(d)),
