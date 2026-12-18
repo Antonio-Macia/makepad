@@ -650,6 +650,14 @@ impl ScriptHook for ScriptWindowHandle {
         // A back-buffer format is chosen with the swap chain; after that it
         // would mean rebuilding it, so it is a creation-time option.
         if !cx.windows[window_id].is_created {
+            // Only D3D11 builds a 10-bit chain today; elsewhere the request
+            // would vanish without a word, so it is said once, when it is set.
+            #[cfg(not(target_os = "windows"))]
+            if self.deep_color && !cx.windows[window_id].create_deep_color {
+                crate::error!(
+                    "window.deep_color: not supported on this platform yet; this window stays at 8 bits"
+                );
+            }
             cx.windows[window_id].create_deep_color = self.deep_color;
         }
         if cx.windows[window_id].window_visuals() != visuals {
