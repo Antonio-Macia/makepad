@@ -95,6 +95,80 @@ macro_rules! script_manifest {
 
 // The derive already requires ScriptMod in scope. Import the macro alongside its type,
 // including for apps that import just ScriptMod through the platform or widgets crate.
+// ─────────────────────────────────────────────────────────────────────────────
+// VISIBLE SCRIPT ERRORS (brasa patch 10, from v3 9cd2eebcb/4cf104d66/552b9ba3c)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// How many script errors have been reported since the process started.
+static SCRIPT_ERROR_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// How many script errors there have been. **Zero is the only good figure.**
+///
+/// # Why it exists
+///
+/// A type error in the DSL (`align: {x: 0.5}` instead of `align: Align{...}`)
+/// aborts the rest of its block and leaves the screen blank. The only hint used
+/// to be one console line, i.e. in a place nobody looks, because the compiler has
+/// already said everything is fine. "Nothing paints" has at least three causes
+/// that look the same (a misspelled property, fonts still loading, a `Fit` that
+/// collapses its column), and one error hides the next: the second only appears
+/// after fixing the first, and then looks like the fix's fault.
+///
+/// With this counter an app can ask at startup whether its DSL loaded entirely
+/// and **say so on screen** instead of waiting for someone to read the log.
+///
+/// # Show it ON SCREEN. Logging it is useless
+///
+/// The function invites the opposite: it returns a number and the natural thing
+/// to do with a number is log it. But the hint was already in the log, and the
+/// whole problem is that nobody searches there.
+///
+/// ```ignore
+/// let n = script_error_count();
+/// if n > 0 {
+///     ui.label(cx, ids!(notice))
+///         .set_text(cx, &format!("{n} DSL errors: the interface is incomplete"));
+/// }
+/// ```
+///
+/// # What this counter does NOT see
+///
+/// It counts **script errors**: misspelled types, missing properties, unresolved
+/// names. It does **not** see layout-distribution failures, the other half of
+/// blank screens: a `Fill` child inside a `Fit` parent leaves the view undrawn
+/// and this counter says 0 (measured 2026-08-28: broken DSL gives 1, broken
+/// layout gives 0, and the screen is equally empty). A zero means "the DSL
+/// loaded entirely", **not** "the screen is fine"; reading it as the latter swaps
+/// a silent failure for a false green, which is worse.
+///
+/// Errors dropped on purpose (`silence_errors`, or an enrolled VM's entry policy
+/// without `allow_debug_output`) are not counted; errors captured into
+/// `bx.captured_errors` are, since they are reported, just to the host.
+pub fn script_error_count() -> usize {
+    SCRIPT_ERROR_COUNT.load(Ordering::Relaxed)
+}
+
+/// Resets the counter to zero. To check one block: reset before registering it,
+/// read after.
+pub fn reset_script_error_count() {
+    SCRIPT_ERROR_COUNT.store(0, Ordering::Relaxed);
+}
+
+/// Counts one reported error and, with `MAKEPAD_SCRIPT_ERRORS_FATAL=1`, kills the
+/// process on the spot. Opt-in on purpose: always doing it would take down apps
+/// that today start with a minor error, and that decision is not this layer's.
+/// Whoever sets it wants a broken DSL noticed where and when it happens.
+#[inline]
+fn note_reported_script_error(message: &str) {
+    SCRIPT_ERROR_COUNT.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("MAKEPAD_SCRIPT_ERRORS_FATAL").as_deref() == Ok("1") {
+        panic!("script error with MAKEPAD_SCRIPT_ERRORS_FATAL=1: {message}");
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = message;
+}
+
 #[doc(hidden)]
 pub use crate::script_manifest as ScriptMod;
 
@@ -5102,6 +5176,7 @@ impl ScriptVmBase {
             let err = self.threads.cur().trap.err_pop_front();
             if let Some(err) = err {
                 if self.captured_errors.is_some() {
+                    note_reported_script_error(&err.message);
                     let formatted = self.format_error(&err);
                     if !self.has_entry_policy() || self.allow_debug_output { crate::inspect_registry::error(self, || formatted.text().to_owned()); }
                     if let Some(sink) = self.captured_errors.as_mut() {
@@ -5112,6 +5187,9 @@ impl ScriptVmBase {
                 if self.silence_errors || (self.has_entry_policy() && !self.allow_debug_output) {
                     continue;
                 }
+                // Counted BEFORE the dedup and before choosing how to format: the
+                // log paths below are the same error with more or less location.
+                note_reported_script_error(&err.message);
                 {
                     use std::hash::{Hash, Hasher};
                     let mut h = std::collections::hash_map::DefaultHasher::new();
