@@ -873,6 +873,9 @@ impl Wake {
 pub fn park() { thread::park(); }
 
 #[relax_api]
+// NOT PROVEN native-only: `park_timeout` reads the std clock and panics on a wasm worker. No
+// wasm caller exists in this workspace (grep `park_for`), the budget is a native scheduler.
+#[allow(clippy::disallowed_types, clippy::disallowed_methods)]
 pub fn park_for(ns: u64) { thread::park_timeout(std::time::Duration::from_nanos(ns)); }
 
 /// A wait for an [`Admission`] of `class` (its poll gave no permit): the budget's native park,

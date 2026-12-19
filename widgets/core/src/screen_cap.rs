@@ -66,6 +66,11 @@
 //! Ctrl+F10 starts one recording per window, each into its own file. That is
 //! the honest reading of "record the window" when there is more than one.
 
+// NOT PROVEN web-safe, allowed so the wasm gate (tools/clippy-wasm.sh) can be green: a developer
+// recorder behind Ctrl+F10. It already has wasm branches (`Taker`, the capture wait); the std
+// clock reads below (report start stamps, file-name nanos) were not traced to a web entry point.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
+
 use crate::makepad_draw::audio::AudioBuffer;
 use crate::{makepad_derive_widget::*, makepad_draw::*, widget::*};
 

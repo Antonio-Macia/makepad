@@ -788,6 +788,8 @@ thread_local! {
 }
 
 impl ValidationScratch {
+    // The wasm32 early return just below keeps `temp_dir` off the web.
+    #[allow(clippy::disallowed_methods)]
     fn new(vm_id: SplashVmId) -> Option<Self> {
         // The web has no temp directory, so validation runs there without a jail.
         if cfg!(target_arch = "wasm32") {

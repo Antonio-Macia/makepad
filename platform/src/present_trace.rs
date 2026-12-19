@@ -1,5 +1,9 @@
 //! Opt-in presentation timeline. Producers only publish atomics and try_send;
 //! the diagnostic worker aggregates at 1 Hz, with no paint clock of its own.
+// Whole module is a diagnostic: every entry point returns early unless the `present` trace topic
+// is enabled (native `makepad inspect` socket / env), and it spawns an OS thread that web lacks.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
+
 use crate::makepad_network::mpsc::{self, SyncSender};
 use std::{
     collections::VecDeque,

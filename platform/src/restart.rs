@@ -464,6 +464,8 @@ pub fn restart_anyway() {
 }
 
 /// At an event after a restart request: asks the app, then snapshots and restarts.
+// Only called under `cfg(relax)` (native relax runtime; see the call site), never on web.
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 pub fn try_restart(app: &mut dyn crate::app_main::AppMain, cx: &mut Cx) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST_ASK_MS: AtomicU64 = AtomicU64::new(0);

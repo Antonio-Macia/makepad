@@ -62,6 +62,11 @@ impl LocalDateTime {
 }
 
 /// Seconds since the Unix epoch, now.
+///
+/// `SystemTime::now` panics on wasm32-unknown-unknown. Allowed here because the only
+/// callers are the desktop apps (`apps/wm`), and `local()` has no zone on wasm anyway;
+/// a web caller must take its clock from `Cx::time_now()` instead.
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

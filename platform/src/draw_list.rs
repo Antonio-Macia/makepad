@@ -2780,6 +2780,8 @@ impl CxDrawList {
     /// `MAKEPAD_TRACE=draw.append`: why draws did not batch. Tallied by
     /// reason and shader (the message up to its `at_draw_item`/`items`
     /// detail) and printed every two seconds, most frequent first.
+    // Returns before touching the clock unless MAKEPAD_TRACE=draw.append (off on web: no env).
+    #[allow(clippy::disallowed_types, clippy::disallowed_methods)]
     fn append_trace_log(message: impl FnOnce() -> String) {
         use std::collections::HashMap;
         use std::sync::Mutex;

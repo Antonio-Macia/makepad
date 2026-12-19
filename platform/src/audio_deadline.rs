@@ -182,6 +182,9 @@ fn register_report(name: &'static str) -> Arc<ReportSlot> {
 
     let slot = Arc::new(ReportSlot { name, ..Default::default() });
     NEW_SLOTS.lock().unwrap().push(slot.clone());
+    // The sleeping thread is an OS thread; on wasm `Builder::spawn` fails (handled below) and the
+    // closure never runs, so `sleep` is never reached.
+    #[allow(clippy::disallowed_methods)]
     START.call_once(|| {
         let spawned = std::thread::Builder::new().name("audio-deadline".into()).spawn(|| {
             let mut slots = Vec::new();

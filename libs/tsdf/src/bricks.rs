@@ -167,6 +167,9 @@ pub fn decode_brick(payload: &[u8], volume: usize) -> Option<SparseTsdReadChunk>
     Some(chunk)
 }
 
+// Type only: the `Instant` is handed in by the caller (`produce(now)`). The XR depth stream is
+// native; the clock calls that feed it are linted where they happen.
+#[allow(clippy::disallowed_types)]
 struct SentBrick {
     version: u32,
     content: Option<Quantized>,
@@ -210,6 +213,7 @@ impl BrickProducer {
 
     /// Sends the dirty bricks that moved and whose debounce passed (the rest stay dirty).
     /// Returns how many went out.
+    #[allow(clippy::disallowed_types)]
     pub fn produce(&mut self, store: &XrTsdfStore, now: Instant) -> usize {
         let Some(grid) = self.grid.clone() else { return 0 };
         if self.dirty.is_empty() {

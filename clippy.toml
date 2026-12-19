@@ -12,4 +12,5 @@ disallowed-methods = [
     { path = "std::sync::Condvar::wait_timeout_while", reason = "reads the std clock: panics on wasm workers — wait_while() or a channel, or gate #[cfg(not(target_arch = \"wasm32\"))]" },
     { path = "std::thread::park_timeout", reason = "reads the std clock: panics on wasm workers — park() or a channel, or gate #[cfg(not(target_arch = \"wasm32\"))]" },
     { path = "std::time::SystemTime::now", reason = "traps on wasm — use Cx::monotonic_now()/Cx::time_now() (platform clock) or gate the code #[cfg(not(target_arch = \"wasm32\"))]" },
+    { path = "std::env::temp_dir", reason = "panics on wasm (no filesystem) — use the platform scratch path or gate #[cfg(not(target_arch = \"wasm32\"))]" },
 ]

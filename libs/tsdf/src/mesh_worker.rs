@@ -26,6 +26,9 @@ const XR_DEPTH_DEBUG_MESH_RESULT_BATCH_REMOVALS: usize = 16;
 
 /// The clock the vertex time stamps count from (seconds as f32; shared by the worker and the
 /// shader's "now").
+// NOT PROVEN native-only: the XR depth mesher is only started by a native XR session (nothing in
+// the web host starts it), but `Instant::now` would trap if a WebXR path ever called it.
+#[allow(clippy::disallowed_types, clippy::disallowed_methods)]
 pub fn mesh_time_base() -> Instant {
     static BASE: OnceLock<Instant> = OnceLock::new();
     *BASE.get_or_init(Instant::now)

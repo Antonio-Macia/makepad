@@ -8,6 +8,10 @@
 //! Frames are told apart by `Cx::drawing_id`. The report resolves each uid to its widget path and
 //! type once, at the end.
 
+// Whole module is an inspector tool: `enter` returns before reading any clock unless a `draws
+// start` query switched `ON`, and queries come from the native `makepad inspect` socket.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
+
 use crate::makepad_draw::*;
 use crate::widget::WidgetUid;
 use std::cell::RefCell;

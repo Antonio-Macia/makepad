@@ -70,6 +70,15 @@ pub(crate) fn vm_ids() -> Vec<(u32, &'static str, u64)> {
     REGISTRY.lock().map(|r| r.iter().map(|e| (e.id, e.label, e.evals.load(Relaxed))).collect()).unwrap_or_default()
 }
 
+// On wasm `SystemTime::now` panics, so the script clock (JS monotonic) stands in: these stamps are
+// only compared with each other, never shown as a date.
+#[cfg(target_arch = "wasm32")]
+fn now_ms() -> u64 {
+    (crate::clock::monotonic_now() * 1000.0) as u64
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }

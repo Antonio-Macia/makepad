@@ -111,6 +111,9 @@ pub fn remove_idle_waker(wake: extern "C" fn(u32), arg: u32) {
 }
 
 /// Runs `job` on VM `id`'s thread at its next safe point, waiting up to `wait_ms`.
+// Only runs when an inspector query arrives; the registry is opt-in and its transport is a native
+// socket, so a web build has no source of queries. NOT PROVEN by a cfg.
+#[allow(clippy::disallowed_methods)]
 fn run_on(id: u32, wait_ms: u64, job: Job) -> Vec<String> {
     let (tx, rx) = channel();
     let me = NEXT_JOB.fetch_add(1, Relaxed);

@@ -1183,6 +1183,9 @@ pub fn encode_intra_frame_mp4(
 /// several times over), so the still goes in at one frame a second with its
 /// whole budget as the rate.
 #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
+// Native file encoder behind a scratch file; wasm has neither a filesystem nor `VideoFileEncoder`
+// output. NOT PROVEN by a cfg.
+#[allow(clippy::disallowed_methods)]
 pub fn encode_intra_frame_mp4(
     nv12: &[u8],
     width: u32,

@@ -2296,6 +2296,9 @@ pub fn fullscreen_blit_spirv() -> (Vec<u32>, Vec<u32>) {
 
 /// Test support: runs `spirv-val` (Vulkan 1.1 rules) on a module when the
 /// tool is installed. None when it is not.
+// `std::env::temp_dir` panics on wasm; this is test support that shells out to
+// `spirv-val` and is never reached on a web build.
+#[allow(clippy::disallowed_methods)]
 pub fn spirv_val(words: &[u32]) -> Option<Result<(), String>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[relax_api::relax_api(per_side)]

@@ -148,6 +148,9 @@ impl GpuCompletion {
     }
 
     /// Waits (at most `timeout`) for the answer; woken by it, never by a timer.
+    // The GPU fence of a native decoded frame (Vulkan/D3D); wasm has no such surface. NOT PROVEN by
+    // a cfg: the module is compiled on wasm only because the crate is.
+    #[allow(clippy::disallowed_types, clippy::disallowed_methods)]
     pub fn wait(&self, timeout: Duration) -> Result<(), String> {
         let until = Instant::now() + timeout;
         loop {

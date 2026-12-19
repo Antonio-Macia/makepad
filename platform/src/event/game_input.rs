@@ -277,6 +277,8 @@ pub struct GameInputForce {
     sink: Option<Arc<dyn Fn(ForceTarget) + Send + Sync>>,
 }
 
+// Force-feedback pacing for native game-input backends (HAL); the web gamepad path never builds it.
+#[allow(clippy::disallowed_types, clippy::disallowed_methods)]
 struct ForceShared {
     epoch: Instant,
     constant: AtomicU32,
@@ -302,6 +304,7 @@ impl Default for GameInputForce {
 }
 
 impl GameInputForce {
+    #[allow(clippy::disallowed_types, clippy::disallowed_methods)]
     pub fn new() -> Self {
         Self {
             shared: Arc::new(ForceShared {
@@ -365,12 +368,15 @@ pub struct ForceCommands {
 /// restarting on a stale target. A backend keeps one per device and applies
 /// what [`ForceApplier::step`] returns.
 #[derive(Clone, Debug, Default)]
+// Type only: the caller passes `now`.
+#[allow(clippy::disallowed_types)]
 pub struct ForceApplier {
     sent: Option<[i32; 3]>,
     last_restart: Option<Instant>,
 }
 
 impl ForceApplier {
+    #[allow(clippy::disallowed_types)]
     pub fn step(&mut self, target: ForceTarget, age: Option<Duration>, now: Instant) -> ForceCommands {
         let fresh = age.is_some_and(|a| a <= FORCE_STALE_AFTER);
         let scale = |v: f32| (v.clamp(-1.0, 1.0) * FORCE_NOMINAL_MAX as f32).round() as i32;

@@ -22,6 +22,11 @@
 //! An idle app prints nothing (a second with no requests has no line). Off, each hook is one
 //! cached `bool` load and one atomic load.
 
+// Whole module is a diagnostic: it only runs with MAKEPAD_FRAME_TRACE (`std::env::var_os` is
+// always None on wasm) or the `frame_sources` trace topic, which is switched on through the
+// native `makepad inspect` socket. Every hook checks `on()` first, so no std clock is read on web.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
+
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},

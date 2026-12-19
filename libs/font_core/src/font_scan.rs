@@ -50,6 +50,8 @@ impl FaceInfo {
     }
 }
 
+// Type only: the mtime is read from file metadata and compared, never taken from `now()`.
+#[allow(clippy::disallowed_types)]
 struct Directory {
     path: PathBuf,
     modified: Option<SystemTime>,
@@ -200,6 +202,7 @@ fn visit_directory(
     }
 }
 
+#[allow(clippy::disallowed_types)]
 fn scan_directory(path: PathBuf, modified: Option<SystemTime>) -> Option<Directory> {
     let mut entries: Vec<_> = fs::read_dir(&path).ok()?.filter_map(Result::ok).collect();
     entries.sort_by_key(|entry| entry.file_name());
