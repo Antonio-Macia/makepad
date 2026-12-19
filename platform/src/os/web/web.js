@@ -2259,6 +2259,10 @@ export class WasmWebBrowser extends WasmBridge {
     // @section text-input
     FromWasmShowTextIME(args) {
         this.update_text_area_pos(args);
+        // Remember the hints: with the accessible mirror on, the element that raises the
+        // keyboard may only be focused (a11y.js) after this message, so it re-applies them.
+        this.ime_attrs = args;
+        this.apply_text_area_config();
     }
 
     FromWasmA11yUpdate(args) {
@@ -4661,6 +4665,17 @@ export class WasmWebBrowser extends WasmBridge {
 
 
     // @section text-input
+    // Put inputmode / enterkeyhint / autocapitalize on whatever element currently raises
+    // the soft keyboard (the hidden textarea, or the focused mirror input). An empty value
+    // removes the attribute so the browser falls back to its own default.
+    apply_text_area_config() {
+        const el = this.text_area, cfg = this.ime_attrs;
+        if (!el || !cfg) return;
+        for (const [attr, value] of [["inputmode", cfg.input_mode], ["enterkeyhint", cfg.enter_key_hint], ["autocapitalize", cfg.autocapitalize]]) {
+            if (value) el.setAttribute(attr, value); else el.removeAttribute(attr);
+        }
+    }
+
     update_text_area_pos(pos) {
         if (this.a11y?.enabled) return; // Semantic inputs use their full node bounds.
         if (this.text_area && pos) {

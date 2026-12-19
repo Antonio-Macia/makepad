@@ -1275,7 +1275,7 @@ impl Cx {
                 CxOsOp::XrStopPresenting => {
                     self.os.from_wasm(FromWasmXrStopPresenting {});
                 }
-                CxOsOp::ShowTextIME(area, cursor_rect, _config) => {
+                CxOsOp::ShowTextIME(area, cursor_rect, config) => {
                     // Bottom of the caret line (matches the pre-rect point); the
                     // hidden-textarea IME anchor only takes a point.
                     let pos = area.clipped_rect(self).pos + cursor_rect.pos + cursor_rect.size;
@@ -1287,8 +1287,16 @@ impl Cx {
                         continue;
                     };
                     let pos = self.windows[window_id].layout_vec2d_to_native_points(pos);
-                    self.os
-                        .from_wasm(FromWasmShowTextIME { x: pos.x, y: pos.y });
+                    // Keyboard hints cross as the HTML attribute values; the mapping
+                    // lives in `ime.rs` where it is unit-tested on every host.
+                    let attrs = config.web_keyboard_attrs();
+                    self.os.from_wasm(FromWasmShowTextIME {
+                        x: pos.x,
+                        y: pos.y,
+                        input_mode: attrs.input_mode.to_string(),
+                        enter_key_hint: attrs.enter_key_hint.to_string(),
+                        autocapitalize: attrs.autocapitalize.to_string(),
+                    });
                 }
                 CxOsOp::HideTextIME => {
                     self.os.from_wasm(FromWasmHideTextIME {});

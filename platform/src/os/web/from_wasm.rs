@@ -222,6 +222,12 @@ pub struct FromWasmBrowserHistoryGo {
 pub struct FromWasmShowTextIME {
     pub x: f64,
     pub y: f64,
+    /// `inputmode` attribute (see `TextInputConfig::web_keyboard_attrs`).
+    pub input_mode: String,
+    /// `enterkeyhint` attribute; empty removes it.
+    pub enter_key_hint: String,
+    /// `autocapitalize` attribute.
+    pub autocapitalize: String,
 }
 
 #[derive(FromWasm)]

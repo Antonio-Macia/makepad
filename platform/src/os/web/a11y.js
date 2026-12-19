@@ -123,6 +123,7 @@ export class MakepadA11y {
         }
         el.addEventListener("focus", () => {
             this.app.text_area = this.isText(this.nodes.get(node.id)) ? el : null;
+            this.app.apply_text_area_config();
             if (!this.syncing) this.act(node.id, "focus");
         });
         el.addEventListener("click", event => {
@@ -305,6 +306,7 @@ export class MakepadA11y {
         if (!this.enabled || !document.hasFocus()) return;
         const el = this.elements.get(this.focus), node = this.nodes.get(this.focus);
         this.app.text_area = node && this.isText(node) ? el : null;
+        this.app.apply_text_area_config();
         if (!el && this.layer.contains(document.activeElement)) document.activeElement.blur();
         if (el && document.activeElement !== el) {
             const syncing = this.syncing;

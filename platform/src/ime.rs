@@ -483,7 +483,58 @@ pub struct TextInputConfig {
     pub is_read_only: bool,
 }
 
+/// The three HTML attributes a browser needs to pick the right on-screen
+/// keyboard: `inputmode`, `enterkeyhint` and `autocapitalize`. An empty
+/// string means "remove the attribute" (let the browser decide).
+///
+/// Lives here and not in `os/web` so the mapping compiles, and is tested, on
+/// every host: on web the values cross to JS as plain strings, and a typo
+/// would reach the browser silently (it ignores unknown values).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WebKeyboardAttrs {
+    pub input_mode: &'static str,
+    pub enter_key_hint: &'static str,
+    pub autocapitalize: &'static str,
+}
+
 impl TextInputConfig {
+    /// HTML attribute values for this config. Exhaustive `match`es: a new enum
+    /// variant fails to compile here instead of reaching the browser unmapped.
+    pub fn web_keyboard_attrs(&self) -> WebKeyboardAttrs {
+        let kb = &self.soft_keyboard;
+        let input_mode = match kb.input_mode {
+            InputMode::None => "none",
+            InputMode::Text | InputMode::Ascii => "text",
+            InputMode::Url => "url",
+            InputMode::Numeric => "numeric",
+            InputMode::Tel => "tel",
+            InputMode::Email => "email",
+            InputMode::Decimal => "decimal",
+            InputMode::Search => "search",
+        };
+        let enter_key_hint = match kb.return_key_type {
+            ReturnKeyType::Default | ReturnKeyType::None => "",
+            ReturnKeyType::Go
+            | ReturnKeyType::Google
+            | ReturnKeyType::Join
+            | ReturnKeyType::Route
+            | ReturnKeyType::Yahoo
+            | ReturnKeyType::EmergencyCall => "go",
+            ReturnKeyType::Next | ReturnKeyType::Continue => "next",
+            ReturnKeyType::Previous => "previous",
+            ReturnKeyType::Search => "search",
+            ReturnKeyType::Send => "send",
+            ReturnKeyType::Done => "done",
+        };
+        let autocapitalize = match kb.autocapitalize {
+            AutoCapitalize::None => "none",
+            AutoCapitalize::Words => "words",
+            AutoCapitalize::Sentences => "sentences",
+            AutoCapitalize::AllCharacters => "characters",
+        };
+        WebKeyboardAttrs { input_mode, enter_key_hint, autocapitalize }
+    }
+
     /// True for credential fields (username/password/email) iOS associates with login
     /// AutoFill, which "taint" a reused text view (so we recreate it when leaving one).
     pub fn taints_autofill(&self) -> bool {
@@ -537,5 +588,54 @@ mod compact_tests {
         assert_eq!(pick_compact_form(&forms, [400.0, 150.0]), Some(0));
         assert_eq!(pick_compact_form(&forms, [200.0, 150.0]), None);
         assert_eq!(pick_compact_form(&[], [400.0, 300.0]), None);
+    }
+}
+
+/// Mutation tried (19-12-2026): `Search => "send"` in the `return_key_type`
+/// match of `web_keyboard_attrs` turns `a_search_field_asks_for_the_search_keyboard` red.
+#[cfg(test)]
+mod web_keyboard_tests {
+    use super::*;
+
+    fn config(input_mode: InputMode, key: ReturnKeyType, cap: AutoCapitalize) -> TextInputConfig {
+        TextInputConfig {
+            soft_keyboard: SoftKeyboardConfig {
+                input_mode,
+                return_key_type: key,
+                autocapitalize: cap,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_search_field_asks_for_the_search_keyboard() {
+        let a = config(InputMode::Search, ReturnKeyType::Search, AutoCapitalize::None).web_keyboard_attrs();
+        assert_eq!(a, WebKeyboardAttrs { input_mode: "search", enter_key_hint: "search", autocapitalize: "none" });
+    }
+
+    #[test]
+    fn the_defaults_leave_the_return_key_to_the_browser() {
+        let a = TextInputConfig::default().web_keyboard_attrs();
+        assert_eq!(a, WebKeyboardAttrs { input_mode: "text", enter_key_hint: "", autocapitalize: "sentences" });
+    }
+
+    #[test]
+    fn every_value_is_one_the_html_spec_knows() {
+        let modes = ["none", "text", "url", "numeric", "tel", "email", "decimal", "search"];
+        let hints = ["", "enter", "done", "go", "next", "previous", "search", "send"];
+        let caps = ["none", "sentences", "words", "characters"];
+        use InputMode::*;
+        use ReturnKeyType as R;
+        for m in [None, Text, Ascii, Url, Numeric, Tel, Email, Decimal, Search] {
+            for r in [R::Default, R::None, R::Go, R::Google, R::Join, R::Next, R::Route, R::Search, R::Send,
+                R::Yahoo, R::Done, R::EmergencyCall, R::Continue, R::Previous] {
+                for c in [AutoCapitalize::None, AutoCapitalize::Words, AutoCapitalize::Sentences, AutoCapitalize::AllCharacters] {
+                    let a = config(m, r, c).web_keyboard_attrs();
+                    assert!(modes.contains(&a.input_mode) && hints.contains(&a.enter_key_hint) && caps.contains(&a.autocapitalize), "{a:?}");
+                }
+            }
+        }
     }
 }
