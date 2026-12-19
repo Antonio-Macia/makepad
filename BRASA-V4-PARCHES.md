@@ -40,7 +40,7 @@ Veredicto: **portado** (aplicó tal cual) · **reescrito** (otra vez sobre el c�
 | 13 | el cursor se quedaba en mano | reescrito como arreglo de CLASE: `Cx::reset_cursor_if_nothing_hovered()` tras cada `cycle_hover_area` del ratón (hal_intake, cx_shared, web). Main ya repone el cursor en cada HoverIn (`finger.rs:2526`), pero de un widget a fondo vacío no hay HoverIn; el arreglo por widget en HoverOut de v3 depende del orden del árbol | `5d0cac26f` | 3 tests `cursor_reset_tests`; mutaciones (sin condición de captura; sin `set_cursor`): rojas | con ratón real; los puntos de llamada no tienen test (piden HAL) |
 | 14 | refresco alto en Android | otra rama (Android) | — | estudio: main trae `setFrameRateBoost` | — |
 | 15 | watchdog de app empotrada | **pendiente** | — | los `*_stdin.rs` ya no existen en main; no se buscó el sucesor | todo |
-| 16+17 | teclado del móvil en el navegador | **pendiente de decisión** | — | medido: en móvil main no crea textarea (`web.js:4316`); el espejo accesible (`a11y.js:307-325`) hace de campo IME y levanta el teclado; faltan `inputmode`/`enterkeyhint`/`autocapitalize` (`web.rs:1273` descarta la config). `vkbd` no existe en este árbol | todo en móvil |
+| 16+17 | teclado del móvil en el navegador (opción B de Antonio, 19-12: sólo `inputmode`, `enterkeyhint`, `autocapitalize`) | portado, reducido | `0c4122b35` | 3 tests `ime::web_keyboard_tests` sobre `TextInputConfig::web_keyboard_attrs` (`match` exhaustivos); mutación `Search => "send"`: `a_search_field_asks_for_the_search_keyboard` rojo. `node --check` de `web.js`/`a11y.js` | **nada visto en un móvil**: que Chrome/Safari móvil levanten el teclado con la tecla y el modo pedidos (el atributo se pone en el `textarea` oculto o, con el espejo accesible, en el input espejo al enfocarse: `a11y.js` `focus`/`syncFocus`). NO se porta lo de v3: pedir el foco dentro del gesto, `ToWasmTextIMEWasDismissed`, `autocorrect`/`autocomplete`, `es_movil` |
 | 18 | docs de la sonda del teclado | no se lleva (la sonda no está en main) | — | — | — |
 | 19 | swapchain sin estrenar (empotrado) | **pendiente** | — | `*_stdin.rs` desaparecidos | todo |
 | 20-23 | Android (`ActivityResult`, `.java/.js` de la app, escala de letra, `[patch]` de cargo-makepad) | otra rama (`v4/android`) | — | — | — |
@@ -135,3 +135,42 @@ la rama que tenga sacada.
 ⚠ `Brasa-t10-android` y `Brasa-t10-c119` (ramas empujadas y limpias) parchean makepad por ruta
 a `../makepad-v4-android` y `../makepad-v4-c119`, que ya no existen: no compilan hasta
 reapuntarlos a `../makepad-v4` o retirarlos.
+
+## Gate de wasm: relojes y `temp_dir` (19-12-2026)
+
+`tools/clippy-wasm.sh` (con `clippy.toml`, que ya prohibía `Instant`/`SystemTime`/`sleep`/`*_timeout` y ahora
+también `std::env::temp_dir`) lint a `wasm32-unknown-unknown` todos los crates del workspace que entran en
+el grafo de `makepad-widgets` **con las features resueltas de ese grafo** (con las de cada crate sale ruido
+de código nativo: XR, vídeo). Salida 0 verde · 1 llamada prohibida · 75 no se pudo (`ESTADO:
+no-verificado motivos=…`). Tarda unos 3 min en frío. Aparte, `tools/check_vj_wasm_time.sh` (de main) cubre
+las apps web de demostración.
+
+Medido el 19-12 sobre `0c4122b35`, en 9 vueltas (cargo no lintea los dependientes de un crate que
+falla): **71 avisos en 10 crates** (cada reloj da dos, método y tipo: unos 45 sitios; 26 avisos en
+`makepad-platform`, 22 en `widgets-core`). Antonio hablaba de ~154 llamadas: esa cifra cuenta todo
+el workspace, no el grafo de `makepad-widgets`. Resultado en `7d05d4877`: verde.
+
+- **Arreglados (se ejecutaban en web)**: `spinner.rs` `clock_hhmm` (el «Guardado a las HH:MM» del
+  `Spinner` leía `SystemTime::now`: pánico al guardar) → `Cx::time_now()`; `inspect_registry::now_ms`
+  → reloj del script en wasm.
+- **`#[allow]` con motivo, protegido por un `cfg!`/una puerta**: `splash.rs` (`wasm32` ya devuelve antes),
+  `draw_list.rs` (sólo con `MAKEPAD_TRACE`), `frame_sources.rs`/`present_trace.rs`/`draw_times.rs`
+  (diagnósticos que sólo arrancan por entorno o por el socket nativo de `makepad inspect`),
+  `restart.rs` (sólo `cfg(relax)`), `audio_deadline.rs` (el hilo no arranca en web), `civil_time::now_secs`
+  (sólo lo llaman apps de escritorio), `shader_ir_spirv::spirv_val` (apoyo de tests).
+- **`#[allow]` NO DEMOSTRADO** (marcados `NOT PROVEN` en el código; revisar): `screen_cap.rs` y
+  `live_annotate.rs` (file-level; herramientas de desarrollo tras Ctrl+F10 / Shift+F10, con ramas wasm
+  propias pero sin trazar la entrada web), `tsdf::mesh_time_base`, `cpu_budget::park_for`,
+  `platform/video` (`surface::wait`, `encode_intra_frame_mp4`), `inspect_query::run_on`.
+- Mutación (`SystemTime::now()` sin `allow` en `spinner.rs`): salida 1, `disallowed method` en `spinner.rs:614`;
+  revertida.
+- Los `#[allow]` a nivel de fichero ocultan una regresión futura en ese fichero; son la deuda a pagar.
+
+## P1-P4: comprobado en la punta (19-12-2026)
+
+`git merge-base --is-ancestor` de `9e924a2c8` (P1), `1fa205959` (P2), `f14483889` (P3) y `1863dd93f` (P4)
+contra `HEAD`: los cuatro son ancestros. P1 vive en `widgets/core/src/desktop_button.rs:232`
+(`fallback_name`) y se usa en `semantics` (`:257`); el test
+`desktop_button::tests::every_caption_button_type_has_a_distinct_name` pasa (1 passed) en la punta.
+Sigue en inglés a propósito (Antonio: los botones de ventana por el i18n de Brasa; falta, y
+el idioma de la barra lo decide Brasa con `a11y: {label}`, que gana al fallback).
