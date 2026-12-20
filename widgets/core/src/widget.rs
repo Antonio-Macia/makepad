@@ -1161,6 +1161,23 @@ impl WidgetRef {
             .and_then(|r| r.as_ref().map(|w| w.widget.widget_uid()))
     }
 
+    /// Whether this widget's semantic node is published as `HIDDEN`, which prunes it and its
+    /// whole subtree from the platform tree: the widget's own `semantics` (a closed dialog,
+    /// menu or tooltip hides itself), then the DSL `a11y: {hidden: ...}` override, then
+    /// `visible()`, in the same order `semantic_draw` uses.
+    ///
+    /// Brasa (D54): its own audit of nameless nodes walks the widget tree and could not see
+    /// that a template had hidden a widget, so it counted buttons UI Automation never shows.
+    /// Returns `false` when the widget is empty or borrowed.
+    pub fn a11y_hidden(&self, cx: &Cx) -> bool {
+        let Ok(inner) = self.0.try_borrow() else { return false };
+        let Some(inner) = inner.as_ref() else { return false };
+        let mut node = makepad_platform::a11y_tree::Node::default();
+        inner.widget.semantics(cx, &mut node);
+        crate::semantics::apply_overrides(&*inner.widget, inner.a11y_source.as_ref(), cx, &mut node);
+        !inner.widget.visible() || node.states.contains(makepad_platform::a11y_tree::States::HIDDEN)
+    }
+
     /// The widget's script type (the WidgetRegistry key).
     pub fn widget_type_id(&self) -> Option<ScriptTypeId> {
         self.0
@@ -2711,6 +2728,23 @@ mod tests {
             assert_eq!(node.name, "Go");
             assert_eq!(node.live, a11y_tree::Live::Assertive);
             assert!(node.states.contains(a11y_tree::States::HIDDEN));
+        });
+    }
+
+    /// Brasa D54: `WidgetRef::a11y_hidden` reads the DSL override. Mutation checked: returning
+    /// `false` unconditionally fails the first assertion.
+    #[test]
+    fn a11y_hidden_reports_the_dsl_override() {
+        crate::test_cx::on_test_cx(|| {
+            let mut cx = crate::test_cx::checkout_test_cx(crate::script_mod);
+            let (hidden, shown) = cx.with_vm(|vm| {
+                let a = crate::script_eval!(vm, { use mod.widgets.* AppIcon{a11y: {hidden: true}} });
+                let b = crate::script_eval!(vm, { use mod.widgets.* AppIcon{a11y: {label: "Go"}} });
+                (WidgetRef::script_from_value(vm, a), WidgetRef::script_from_value(vm, b))
+            });
+            assert!(hidden.a11y_hidden(&cx), "a11y: {{hidden: true}} prunes the node");
+            assert!(!shown.a11y_hidden(&cx), "a labelled widget is published");
+            assert!(!WidgetRef::empty().a11y_hidden(&cx), "an empty ref is not hidden");
         });
     }
 
