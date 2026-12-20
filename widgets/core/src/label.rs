@@ -480,6 +480,18 @@ impl WidgetNode for Label {
 
 impl Widget for Label {
     fn semantics(&self, cx: &Cx, node: &mut a11y_tree::Node) {
+        // Brasa (D54): a label with no visible text says nothing, so it is published as a
+        // Generic layout node instead of StaticText. On Windows a Generic node is not a
+        // control/content element (win32/a11y.rs), so Narrator's control view skips it;
+        // before this every empty Label in a layout became a nameless "text" the reader
+        // stopped on (28 of them in Brasa's data_grid_demo, measured 2026-12-20 with UIA).
+        // An explicit `a11y: {role: ...}` override still applies afterwards.
+        if self.text.as_ref().trim().is_empty() {
+            node.role = a11y_tree::Role::Generic;
+            node.name.clear();
+            node.text = None;
+            return;
+        }
         node.role = a11y_tree::Role::StaticText;
         makepad_platform::a11y::set_string(&mut node.name, self.text.as_ref());
         let text = node.text.get_or_insert_with(Default::default);

@@ -5549,6 +5549,33 @@ mod tests {
         });
     }
 
+    /// Brasa D54: an empty (or whitespace-only) Label is a Generic layout node, not a nameless
+    /// StaticText, and gets its StaticText role back once it has text. Mutation checked: with
+    /// the early return in `Label::semantics` removed, the first assertion fails (role is
+    /// StaticText).
+    #[test]
+    fn semantics_empty_label_is_not_published_as_text() {
+        let mut cx = crate::test_cx::checkout_test_cx(crate::script_mod);
+        cx.with_vm(|vm| {
+            let mut label = crate::label::Label::script_new(vm);
+            let mut node = a11y_tree::Node::default();
+            label.semantics(vm.cx_mut(), &mut node);
+            assert_eq!(node.role, a11y_tree::Role::Generic);
+            assert!(node.text.is_none());
+            label.set_text(vm.cx_mut(), "   ");
+            label.semantics(vm.cx_mut(), &mut node);
+            assert_eq!(node.role, a11y_tree::Role::Generic);
+            label.set_text(vm.cx_mut(), "hi");
+            label.semantics(vm.cx_mut(), &mut node);
+            assert_eq!(node.role, a11y_tree::Role::StaticText);
+            assert_eq!(node.name, "hi");
+            label.set_text(vm.cx_mut(), "");
+            label.semantics(vm.cx_mut(), &mut node);
+            assert_eq!(node.role, a11y_tree::Role::Generic);
+            assert!(node.name.is_empty());
+        });
+    }
+
     #[test]
     fn semantic_wide_tree_matches_each_declared_part() {
         let tree = semantic_parts(1000, false);
