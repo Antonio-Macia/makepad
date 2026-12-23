@@ -27,6 +27,9 @@ use std::time::Duration;
 
 const DEFAULT_TIMEOUT_S: f64 = 5.0;
 const POLL: Duration = Duration::from_secs(1);
+/// A served Tick at least this long is the child's own delay. Shorter ones do count as waiting: a
+/// child that is always busy and never shows anything must still be reported.
+const SLOW_FRAME_S: f64 = 1.0;
 
 /// What became of the images the host shares with this child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +85,15 @@ impl Watch {
         // Ticks that arrive while one is served wait in the socket, unseen: the host's silence
         // counts from the end of this child's own slow frame.
         if std::mem::take(&mut self.serving) {
-            self.last_tick = Some(now);
+            let served = now - self.last_tick.replace(now).unwrap_or(now);
+            // The time a slow frame took is not time the host made it wait. Without this a cold
+            // first draw longer than the timeout is reported as `NeverShown` between its end and
+            // its present, a few ms later, and that false report is the only one there is.
+            if served >= SLOW_FRAME_S {
+                if let Some(since) = &mut self.owed_since {
+                    *since += served;
+                }
+            }
         }
         if may_show && (dirty || !self.shown) {
             // only the first moment counts: stamping every turn would push the deadline away
@@ -247,8 +258,21 @@ mod tests {
         w.tick(1.0);
         assert_eq!(w.verdict(15.0, T), Verdict::Quiet);
         w.turn(21.0, true, true, Images::Held);
-        assert_ne!(w.verdict(21.1, T), Verdict::TicksStopped);
+        // its frame is on the way: neither the host's silence nor "never shown"
+        assert_eq!(w.verdict(21.1, T), Verdict::Quiet);
         assert_eq!(w.verdict(26.0, T), Verdict::TicksStopped);
+    }
+
+    #[test]
+    fn a_child_that_is_always_busy_and_never_shows_is_still_reported() {
+        let mut w = owing(Images::Held);
+        let mut now = 1.0;
+        while now < 6.5 {
+            w.tick(now);
+            now += 0.5;
+            w.turn(now, true, true, Images::Held);
+        }
+        assert_eq!(w.verdict(now, T), Verdict::NeverShown);
     }
 
     #[test]
