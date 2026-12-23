@@ -63,6 +63,8 @@ struct Watch {
     /// since when a frame has been owed without interruption
     owed_since: Option<f64>,
     last_tick: Option<f64>,
+    /// a Tick is being served: its turn has not ended
+    serving: bool,
     ticks: u64,
     shown: bool,
     images: Images,
@@ -70,13 +72,18 @@ struct Watch {
 
 impl Watch {
     const fn new() -> Self {
-        Self { owed_since: None, last_tick: None, ticks: 0, shown: false, images: Images::Missing }
+        Self { owed_since: None, last_tick: None, serving: false, ticks: 0, shown: false, images: Images::Missing }
     }
 
     /// The end of a loop turn. `may_show`: nothing legitimate keeps a frame back.
     /// `dirty`: the app has something new to paint; before its first frame it always does.
     fn turn(&mut self, now: f64, may_show: bool, dirty: bool, images: Images) {
         self.images = images;
+        // Ticks that arrive while one is served wait in the socket, unseen: the host's silence
+        // counts from the end of this child's own slow frame.
+        if std::mem::take(&mut self.serving) {
+            self.last_tick = Some(now);
+        }
         if may_show && (dirty || !self.shown) {
             // only the first moment counts: stamping every turn would push the deadline away
             self.owed_since.get_or_insert(now);
@@ -87,6 +94,7 @@ impl Watch {
 
     fn tick(&mut self, now: f64) {
         self.last_tick = Some(now);
+        self.serving = true;
         self.ticks += 1;
     }
 
@@ -96,7 +104,8 @@ impl Watch {
     }
 
     fn verdict(&self, now: f64, timeout: f64) -> Verdict {
-        if !self.owed_since.is_some_and(|since| now - since >= timeout) {
+        // (a child stuck in its own frame is the UI-hang watch's to report, never the host's fault)
+        if self.serving || !self.owed_since.is_some_and(|since| now - since >= timeout) {
             return Verdict::Quiet;
         }
         match self.last_tick {
@@ -209,6 +218,7 @@ mod tests {
 
         let mut w = owing(Images::Held);
         w.tick(1.0);
+        w.turn(1.0, true, true, Images::Held);
         assert_eq!(w.verdict(6.0, T), Verdict::TicksStopped);
 
         for (images, expected) in [
@@ -218,6 +228,7 @@ mod tests {
         ] {
             let mut w = owing(images);
             w.tick(5.9);
+            w.turn(5.9, true, true, images);
             assert_eq!(w.verdict(6.0, T), expected);
         }
 
@@ -225,7 +236,19 @@ mod tests {
         w.frame_shown();
         w.turn(10.0, true, true, Images::Held);
         w.tick(14.9);
+        w.turn(14.9, true, true, Images::Held);
         assert_eq!(w.verdict(15.0, T), Verdict::Stuck);
+    }
+
+    #[test]
+    fn a_slow_frame_of_the_child_is_not_blamed_on_the_host() {
+        // a cold first draw: the Tick of t = 1 takes 20 s, the host goes on ticking meanwhile
+        let mut w = owing(Images::Held);
+        w.tick(1.0);
+        assert_eq!(w.verdict(15.0, T), Verdict::Quiet);
+        w.turn(21.0, true, true, Images::Held);
+        assert_ne!(w.verdict(21.1, T), Verdict::TicksStopped);
+        assert_eq!(w.verdict(26.0, T), Verdict::TicksStopped);
     }
 
     #[test]
