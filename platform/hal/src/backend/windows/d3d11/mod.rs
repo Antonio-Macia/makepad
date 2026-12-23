@@ -91,6 +91,8 @@ pub struct D3d11 {
     captures: Vec<([u32; 2], makepad_windows_sys::Win32::Graphics::Direct3D11::ID3D11Texture2D, crate::ledger::Charge)>,
     /// cross-process images this pass holds (keyed mutex), given back when it is encoded
     acquired: Vec<Arc<Texture>>,
+    /// a pass was left out because the other process held an image it renders into (`encode_pass`)
+    shared_busy: bool,
     fallback: HashMap<u32, Arc<Texture>>,
     chains: chain::Chains,
     /// the image of each upper segment of a window with native layers, by (owner, index, gap)
@@ -215,6 +217,7 @@ impl D3d11 {
             aliases: HashMap::new(),
             pick_pending: Default::default(),
             acquired: Vec::new(),
+            shared_busy: false,
             captures: Vec::new(),
             fallback: HashMap::new(),
             chains: chain::Chains::default(),

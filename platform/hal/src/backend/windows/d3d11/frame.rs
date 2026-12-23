@@ -673,6 +673,12 @@ impl D3d11 {
             }
         }
         self.compose = None;
+        // Before the frame's `FrameDone`, so a hosted client paints it again instead of announcing
+        // an image nothing was drawn into. Only for a busy image: every other error comes back
+        // the same on the next paint, and repainting for it would never end.
+        if std::mem::take(&mut self.shared_busy) && is_window && !pick && !replay {
+            s.events.frame_partial(target, packet.frame);
+        }
         if !replay {
             batch.tickets.push(Ticket::Frame { token: Self::token(s), target, kind, frame: packet.frame, window: presented, timer });
         }
@@ -766,6 +772,7 @@ impl D3d11 {
         for (_, c) in &colors {
             if !self.take_shared(c) {
                 self.give_back_shared();
+                self.shared_busy = true;
                 return Err("a shared image is in use by the other process; the frame is retried".into());
             }
         }

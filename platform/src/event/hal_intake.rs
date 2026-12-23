@@ -1057,6 +1057,10 @@ impl Cx {
                     partial.pop_front();
                 }
                 partial.push_back(frame);
+                #[cfg(target_os = "windows")]
+                if let Some(hosted) = self.hal.hosted.as_mut() {
+                    hosted.left_out(frame);
+                }
                 // a paint the backend left draws out of was not whole after all
                 for id in self.passes.id_iter().collect::<Vec<_>>() {
                     self.passes[id].frame_left_out(frame);
@@ -1098,12 +1102,13 @@ impl Cx {
                         #[cfg(target_os = "linux")]
                         self.hal.frames.w.hosted_presented(window, frame);
                         Self::send_studio_message(crate::studio::AppToStudio::DrawCompleteAndFlip(draw));
+                        crate::os::hal::hosted_watch::note_frame_shown();
                         if !APP_DRAWN.swap(true, Ordering::Relaxed) {
                             Self::send_studio_message(crate::studio::AppToStudio::Custom(makepad_hal::window_controls::HostedAppFrame.to_json()));
                         }
                     }
                     // a hosted frame the GPU dropped: nothing to publish, paint it again
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
                     Some(crate::os::hal::HostedDone::Dropped) => self.hal_repaint_all(RepaintAll::FrameDropped),
                     // the HAL presented the window's frame itself (other targets' frames are passes)
                     Some(crate::os::hal::HostedDone::Unknown) | None => if window_frame { self.hal_window_presented(present_ns, frame) },

@@ -12,6 +12,7 @@ use crate::{
     Cx,
 };
 use makepad_hal::{texture_handle, window_kind, window_state, Id};
+use super::hosted_watch::{self, Images};
 use crate::studio::{
     AppToStudio, PresentableDraw, PresentableImageId, SharedSwapchain,
     StudioToApp,
@@ -106,8 +107,9 @@ struct HostedImage {
 pub(crate) enum HostedDone {
     /// publish this frame (`DrawCompleteAndFlip`)
     Publish(PresentableDraw),
-    /// the GPU dropped the frame (its batch never ran): no new frame exists, paint again
-    #[cfg(target_os = "linux")]
+    /// no new frame exists, paint again: the GPU dropped it (Linux: its batch never ran), or the
+    /// backend left its window pass out (Windows: the host still held the image)
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Dropped,
     /// not a hosted frame this client is waiting for
     Unknown,
@@ -126,6 +128,9 @@ impl Drop for SharedHandle {
 struct PendingPresent {
     window: WindowId,
     draw: PresentableDraw,
+    /// The backend left this frame's window pass out (the host was still reading the image).
+    #[cfg(target_os = "windows")]
+    left_out: bool,
     // A replaced swapchain stays alive until the GPU finishes its already-submitted frames.
     _texture: Texture,
     #[cfg(target_os = "linux")]
@@ -195,6 +200,8 @@ impl HostedClient {
         self.pending.insert(frame, PendingPresent {
             window,
             draw: PresentableDraw { window_id: window.id(), target_id: image.image, width: size[0], height: size[1], sequence: 0 },
+            #[cfg(target_os = "windows")]
+            left_out: false,
             _texture: image.texture.clone(),
             #[cfg(target_os = "linux")]
             hal: image.hal,
@@ -202,6 +209,25 @@ impl HostedClient {
             session: image.handle.session,
         });
         swapchain.next = (index + 1) % swapchain.images.len();
+    }
+
+    /// The backend finishes `frame` without having drawn its window pass (`FramePartial`, before
+    /// its `FrameDone`). Published, its image would show whatever it held before: blank when no
+    /// frame was ever drawn into it, and a still UI never draws the next one over it.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn left_out(&mut self, frame: u64) {
+        if let Some(pending) = self.pending.get_mut(&frame) {
+            pending.left_out = true;
+        }
+    }
+
+    /// What the host's images are to this child, for the hosted-frame watch.
+    fn images(&self) -> Images {
+        if self.windows.is_empty() {
+            return Images::Missing;
+        }
+        let refused = |i: &HostedImage| i.warned && i.import != ImportState::Ready;
+        if self.windows.values().any(|s| s.images.iter().any(refused)) { Images::Refused } else { Images::Held }
     }
 
     pub(crate) fn completed(&mut self, window: Id, frame: u64) -> HostedDone {
@@ -215,6 +241,10 @@ impl HostedClient {
                     image.in_flight = None;
                 }
             }
+        }
+        #[cfg(target_os = "windows")]
+        if pending.left_out {
+            return HostedDone::Dropped;
         }
         #[cfg(target_os = "linux")]
         let pending = {
@@ -490,6 +520,7 @@ impl Cx {
                 }
             }
             StudioToApp::Tick => {
+                hosted_watch::note_tick();
                 self.stdin_tick_began();
                 if !self.hal_handle_platform_ops() {
                     self.call_event_handler(&Event::Shutdown);
@@ -550,6 +581,17 @@ impl Cx {
             }
         }
         false
+    }
+
+    /// The end of a loop turn, for the hosted-frame watch (`hosted_watch`): does this child owe its
+    /// host a frame, and is anything legitimate keeping it back?
+    pub(super) fn hal_hosted_watch_turn(&mut self) {
+        let Some(hosted) = self.hal.hosted.as_ref() else { return };
+        // (glyphs hold a first frame only for a bounded time; pipelines hold it until they are made)
+        let may_show = !self.hal.device_lost && !self.hosted_frames_held() && self.first_draw_window()
+            && self.pipelines_pending() == 0;
+        let dirty = self.any_passes_dirty() || (self.need_redrawing() && self.app_draws_now());
+        hosted_watch::note_turn(may_show, dirty, hosted.images());
     }
 
     pub(super) fn hal_hosted_announce_demand(&mut self) {
@@ -680,6 +722,40 @@ mod tests {
             "a missing close must expire at the wire batch boundary");
         assert_eq!(*presses.borrow(), [(second.window_id(), dvec2(25.0, 4.0), Some("watcher".into()))]);
         assert_eq!(*frames.borrow(), [None], "the following Tick belongs to the event loop");
+    }
+
+    /// The host reads an image while the backend wants to draw into it: the pass is left out, and
+    /// the frame it belonged to must be painted again, never announced.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_frame_the_backend_left_out_is_painted_again_not_published() {
+        use super::*;
+        use crate::window::WindowHandle;
+
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let handle = WindowHandle::new(&mut cx);
+        let window = handle.window_id();
+        let images = (0..2).map(|_| {
+            let id = PresentableImageId::alloc();
+            let texture = Texture::new_with_format(&mut cx, TextureFormat::SharedBGRAu8 { id, width: 8, height: 8, initial: true });
+            HostedImage { image: id, handle: SharedHandle { value: 1 }, texture, hal: Id::NONE, import: ImportState::Ready, in_flight: None, warned: false }
+        }).collect();
+        let mut hosted = HostedClient::default();
+        assert_eq!(hosted.images(), Images::Missing);
+        hosted.windows.insert(hal_window_id(window), HostedSwapchain { width: 8, height: 8, images, next: 0 });
+        assert_eq!(hosted.images(), Images::Held);
+
+        hosted.submitted(window, 0, 41, [8, 8]);
+        hosted.submitted(window, 1, 42, [8, 8]);
+        hosted.left_out(41);
+        assert!(matches!(hosted.completed(hal_window_id(window), 41), HostedDone::Dropped));
+        // only that frame, and its image is free for the repaint
+        assert!(matches!(hosted.completed(hal_window_id(window), 42), HostedDone::Publish(_)));
+        assert!(hosted.target(window, 8, 8).is_some());
+
+        let image = &mut hosted.windows.get_mut(&hal_window_id(window)).unwrap().images[1];
+        (image.warned, image.import) = (true, ImportState::Pending); // refused, and asked again
+        assert_eq!(hosted.images(), Images::Refused);
     }
 
     #[test]

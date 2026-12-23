@@ -339,7 +339,7 @@ impl Cx {
 
     /// A window the first-draw watch waits for: made (a tray dropdown is made on first use) and
     /// not paused by the app.
-    fn first_draw_window(&self) -> bool {
+    pub(super) fn first_draw_window(&self) -> bool {
         self.windows.id_iter().any(|id| self.windows[id].is_created && !self.windows[id].paint_paused)
     }
 
@@ -439,6 +439,7 @@ impl Cx {
             }
             self.studio_backlog = Some(Default::default());
             self.stdin_install_wake();
+            super::hosted_watch::start();
         }
         let dpi_hint = std::env::var("MAKEPAD_HAL_DPI").ok().and_then(|s| s.parse::<f32>().ok()).filter(|d| *d > 0.0).unwrap_or(1.0);
         // `MAKEPAD_HAL_BACKEND=headless|offscreen|metal|vulkan`: Metal is the macOS default;
@@ -692,6 +693,7 @@ impl Cx {
             let mut reasked = false;
             if hosted {
                 self.hal_hosted_announce_demand();
+                self.hal_hosted_watch_turn();
             } else if display_clock && !self.hal.device_lost && self.hal_has_work() && !self.hal.beat && requested.is_none_or(|t| t.elapsed() > REREQUEST) {
                 let ids: Vec<_> = self.windows.id_iter().filter(|w| self.hal.window_ready(*w)).collect();
                 let asked = !ids.is_empty();
@@ -1067,7 +1069,7 @@ impl Cx {
     /// nothing) waits for the next step: drawn on a beat of the HAL's own in between, it drew the
     /// previous frame's time, and whether the next frame showed that or its own drawing went by
     /// the machine's load.
-    fn app_draws_now(&self) -> bool {
+    pub(super) fn app_draws_now(&self) -> bool {
         !crate::remote::app_clock::enabled()
             || self.remote_present_owed
             || crate::remote::frame_awaited()

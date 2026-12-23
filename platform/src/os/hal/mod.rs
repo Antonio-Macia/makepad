@@ -17,6 +17,7 @@ mod fonts;
 #[cfg(not(target_os = "android"))]
 pub(crate) mod gl_interop;
 mod hosted;
+pub(crate) mod hosted_watch;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 pub(crate) mod loop_watch;
