@@ -397,6 +397,17 @@ fn doubles(values: &[f64]) -> Result<SafeArray> {
     }
     Ok(a)
 }
+/// `UIA_HeadingLevelPropertyId` value: `HeadingLevel_None` (80050), or
+/// `HeadingLevel1..9` (80051..80059). A heading without a level is a 2, which
+/// is what browsers assume.
+fn uia_heading_level(role: Role, level: u32) -> i32 {
+    const HEADING_LEVEL_NONE: i32 = 80050;
+    if role != Role::Heading {
+        return HEADING_LEVEL_NONE;
+    }
+    HEADING_LEVEL_NONE + if level == 0 { 2 } else { level.min(9) as i32 }
+}
+
 fn rect_variant(r: UiaRect) -> Result<Variant> {
     let mut v = VARIANT::default();
     v.Anonymous.Anonymous.vt = VARENUM(VT_ARRAY.0 | VT_R8.0);
@@ -494,6 +505,8 @@ impl IRawElementProviderSimpleImpl for Provider {
             v if v == UIA_PositionInSetPropertyId => PropertyValue::Int(n.pos_in_set as i32),
             v if v == UIA_SizeOfSetPropertyId => PropertyValue::Int(n.set_size as i32),
             v if v == UIA_LevelPropertyId => PropertyValue::Int(n.level as i32),
+            // Narrator and NVDA jump between headings by this, not by `Level`.
+            v if v == UIA_HeadingLevelPropertyId => PropertyValue::Int(uia_heading_level(n.role, n.level)),
             _ => PropertyValue::Empty,
         })?;
         Ok(value.variant(self.hwnd)?.into_raw())
@@ -1882,4 +1895,22 @@ fn selfcheck(key: u64, act: bool) -> String {
         }
     })();
     result.unwrap_or_else(|e| format!("uia error {e}"))
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::*;
+
+    /// The numbers are the ones in the UI Automation reference (the
+    /// `HeadingLevel` identifiers), not taken from this file.
+    /// Mutation: returning `level` as is turns this red.
+    #[test]
+    fn heading_level_uses_the_uia_identifiers() {
+        assert_eq!(uia_heading_level(Role::StaticText, 0), 80050);
+        assert_eq!(uia_heading_level(Role::Row, 3), 80050);
+        assert_eq!(uia_heading_level(Role::Heading, 1), 80051);
+        assert_eq!(uia_heading_level(Role::Heading, 6), 80056);
+        assert_eq!(uia_heading_level(Role::Heading, 0), 80052);
+        assert_eq!(uia_heading_level(Role::Heading, 40), 80059);
+    }
 }

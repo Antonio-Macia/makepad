@@ -176,3 +176,13 @@ contra `HEAD`: los cuatro son ancestros. P1 vive en `widgets/core/src/desktop_bu
 `desktop_button::tests::every_caption_button_type_has_a_distinct_name` pasa (1 passed) en la punta.
 Sigue en inglés a propósito (Antonio: los botones de ventana por el i18n de Brasa; falta, y
 el idioma de la barra lo decide Brasa con `a11y: {label}`, que gana al fallback).
+
+## Pila del hilo principal en wasm, y nivel de título en Windows (27-12-2026)
+
+- `libs/stack_budget`: en `wasm32` no había rama y `os_stack_range` devolvía `(0, 0)`, así que el hilo
+  principal (1 MiB) se trataba como un hilo de 64 KiB y el presupuesto para bajar por el árbol se quedaba en
+  32. Resultado en el navegador: «widget tree nested too deeply», insignias vacías y filas que no se
+  repintaban al cambiar de tema (visto en `comic_demo` de Brasa). Ahora se leen `__stack_low` y
+  `__stack_high`, que pone `wasm-ld`. Un worker tiene la pila en otro sitio y sigue con el valor prudente.
+- `platform/hal/…/win32/a11y.rs`: se publica `UIA_HeadingLevelPropertyId`. Antes sólo salía `Level`, que el
+  Narrador y NVDA no usan para saltar de título en título.

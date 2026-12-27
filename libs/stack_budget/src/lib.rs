@@ -79,7 +79,31 @@ fn os_stack_range() -> (usize, usize) {
     (low, high)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple", windows)))]
+#[cfg(target_arch = "wasm32")]
+fn os_stack_range() -> (usize, usize) {
+    // wasm-ld places these around the main thread's stack (1 MiB by default in
+    // Rust). Without them the 64 KiB fallback applied to the main thread too, and
+    // widgets a few levels deep were refused with most of the stack still free.
+    // A worker's stack is elsewhere, so its marker keeps the fallback.
+    extern "C" {
+        static __stack_low: u8;
+        static __stack_high: u8;
+    }
+    unsafe {
+        (
+            std::ptr::addr_of!(__stack_low) as usize,
+            std::ptr::addr_of!(__stack_high) as usize,
+        )
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    windows,
+    target_arch = "wasm32"
+)))]
 fn os_stack_range() -> (usize, usize) {
     (0, 0)
 }
