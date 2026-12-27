@@ -363,6 +363,98 @@ fn a_resized_window_layer_draws_past_the_apps_last_frame() {
     assert!(hal.close(sid), "the borrower's session must close");
 }
 
+/// The parent of a hosted window: it takes the shared image's keyed mutex from a device of its
+/// own, as the host process does while it copies the image.
+struct Parent(makepad_windows_sys::Win32::Graphics::Dxgi::IDXGIKeyedMutex);
+
+impl Parent {
+    fn open(key: u64) -> Self {
+        use makepad_windows_sys::core::PCWSTR;
+        use makepad_windows_sys::Win32::Graphics::Direct3D11::{ID3D11Device1, ID3D11Texture2D};
+        use makepad_windows_sys::Win32::Graphics::Dxgi::*;
+        let name: Vec<u16> = format!("Local\\makepad-hal-{}-{}", key >> 32, key & 0xffff_ffff).encode_utf16().chain([0]).collect();
+        let device = shared_texture::device().unwrap();
+        // SAFETY: plain COM calls on live objects; the returned pointers are owned once.
+        unsafe {
+            let device = ID3D11Device1::query(device.as_raw()).unwrap();
+            let access = (DXGI_SHARED_RESOURCE_READ.0 | DXGI_SHARED_RESOURCE_WRITE.0) as u32;
+            let raw = device.OpenSharedResourceByName(PCWSTR(name.as_ptr()), access, &ID3D11Texture2D::IID).unwrap();
+            let image = ID3D11Texture2D::from_raw(raw).unwrap();
+            Self(IDXGIKeyedMutex::query(image.as_raw()).unwrap())
+        }
+    }
+
+    fn take(&self) {
+        // SAFETY: a live keyed mutex. WAIT_TIMEOUT is a success code: read the HRESULT itself.
+        let hr = unsafe { (self.0.vtable().AcquireSync)(self.0.as_raw(), 0, 5000) };
+        assert_eq!(hr.0, 0, "the parent could not take the image");
+    }
+
+    fn give_back(&self) {
+        // SAFETY: a live keyed mutex this thread holds.
+        unsafe { self.0.ReleaseSync(0) }.unwrap();
+    }
+}
+
+/// A hosted frame whose image the parent holds draws nothing: it must be announced as partial
+/// before its `FrameDone`, so the client paints it again, and only that frame is.
+/// Mutation: without `self.shared_busy = true` in `encode_pass` the busy frame is not partial.
+#[test]
+fn a_hosted_frame_into_a_busy_image_is_partial() {
+    const SHARED: Id = Id::new(3, 1);
+    const IMAGE: Id = Id::new(4, 1);
+    let (hal, info) = open();
+    let sid = info.session;
+    let mut w = CmdWriter::new(sid);
+    w.texture_create(SHARED, usage::RENDER_TARGET | usage::SAMPLED | usage::SHARED, format::BGRA8, 32, 32, [1, 1], Attr::default());
+    w.texture_share(SHARED);
+    hal.submit(&w.buf());
+    let mut key = 0;
+    until(&hal, sid, |e| match e {
+        HalEvent::TextureShared { texture, handle } if texture == SHARED => { key = handle; true }
+        _ => false,
+    });
+    assert_ne!(key, 0, "the image was not shared");
+    w.clear();
+    w.texture_import(IMAGE, key, texture_handle::NATIVE);
+    w.window_create(WINDOW, window_kind::HOSTED, Id::NONE, [0.0, 0.0, 32.0, 32.0], false);
+    w.window_hosted_geom(WINDOW, [0.0, 0.0, 32.0, 32.0], 1.0);
+    hal.submit(&w.buf());
+    until(&hal, sid, |e| match e {
+        HalEvent::TextureImported { texture, ok } if texture == IMAGE => { assert!(ok, "import"); true }
+        _ => false,
+    });
+    // (was it announced as partial before its FrameDone)
+    let paint = |frame: u64, color: [f32; 4]| {
+        let mut w = CmdWriter::new(sid);
+        w.frame_begin(frame, FrameMeta::default());
+        w.pass(pass(IMAGE, 32, 32, color));
+        w.frame_end(WINDOW, target::WINDOW);
+        hal.submit(&w.buf());
+        let mut partial = false;
+        until(&hal, sid, |e| match e {
+            HalEvent::FramePartial { window, frame: got } if window == WINDOW && got == frame => { partial = true; false }
+            HalEvent::FrameDone { frame: got, .. } => got == frame,
+            _ => false,
+        });
+        partial
+    };
+    let image = || shared_texture::read(key, [0, 0, 32, 32]).unwrap()[..4].to_vec();
+    let parent = Parent::open(key);
+
+    assert!(!paint(1, [1.0, 0.0, 0.0, 1.0]), "a free image is drawn into");
+    assert_eq!(image(), [0, 0, 255, 255], "red, as BGRA");
+    parent.take();
+    assert!(paint(2, [0.0, 1.0, 0.0, 1.0]), "the parent holds the image: the frame is partial");
+    parent.give_back();
+    assert_eq!(image(), [0, 0, 255, 255], "nothing was drawn while the parent held it");
+    assert!(!paint(3, [0.0, 1.0, 0.0, 1.0]), "the image is free again: the mark does not stay");
+    assert_eq!(image(), [0, 255, 0, 255], "the retried frame reached the image");
+    assert_eq!(hal.with_world(|w| w.session(sid).unwrap().stats.bad_args), 1, "only the busy pass is an argument error");
+    shared_texture::release(key);
+    assert!(hal.close(sid));
+}
+
 #[test]
 fn pick_frame_answers_the_draw_id() {
     let (hal, info) = open();
