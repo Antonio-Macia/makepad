@@ -535,6 +535,10 @@ pub struct WebParams {
     pub search: String,
     #[live]
     pub hash: String,
+    /// Folder the app's files hang from (`window.makepadResourceRoot`), empty for the page's
+    /// own. Apart from `pathname` because that one moves with the browser history.
+    #[live]
+    pub resource_root: String,
     /// Phone-class browser (see `WasmBridge.is_phone`): the memory budget is
     /// `PHONE_WEB_MEMORY_BUDGET_BYTES` and the wasm heap maximum is 512 MiB.
     #[live]

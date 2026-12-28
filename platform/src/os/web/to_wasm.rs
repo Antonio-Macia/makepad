@@ -35,6 +35,8 @@ pub struct WBrowserInfo {
     pub pathname: String,
     pub search: String,
     pub hash: String,
+    /// Absolute path of the folder the app's files hang from, or empty for the page's own.
+    pub resource_root: String,
     pub has_thread_support: bool,
     pub is_phone: bool,
 }
@@ -48,6 +50,7 @@ impl Into<OsType> for WBrowserInfo {
             pathname: self.pathname,
             search: self.search,
             hash: self.hash,
+            resource_root: self.resource_root,
             is_phone: self.is_phone,
         })
     }

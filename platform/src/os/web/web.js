@@ -1311,6 +1311,7 @@ export class WasmWebBrowser extends WasmBridge {
                 pathname: location.pathname + "",
                 search: location.search + "",
                 hash: location.hash + "",
+                resource_root: window.makepadResourceRoot ? this.resource_root().pathname : "",
                 has_thread_support: this.wasm._has_thread_support,
                 is_phone: WasmBridge.is_phone()
             },
@@ -2239,7 +2240,8 @@ export class WasmWebBrowser extends WasmBridge {
         // Resolved against the PAGE, explicitly: a bare `import("./x")` inside this file
         // resolves against ./makepad_platform/, and a module instance is unique per URL, so
         // a different URL than the boot script's would be a second instance of the module.
-        const url = new URL(args.module, location.href);
+        // "The page" is `makepadResourceRoot` when the host page sets one (see resource_root).
+        const url = new URL(args.module, this.resource_root());
         if (url.origin !== location.origin) {
             return send(4, "module is not same-origin");
         }
@@ -4415,6 +4417,11 @@ export class WasmWebBrowser extends WasmBridge {
 
     bind_keyboard() {
         if (this.a11y?.enabled) return;
+        // Pages may opt out before startup with makepadKeyboardEnabled = false: the canvas is
+        // then only drawn behind real form fields. The hidden textarea would take the focus at
+        // startup, and take it back on every blur, so a password being typed when the wasm
+        // arrives would keep going into the wasm.
+        if (window.makepadKeyboardEnabled === false) return;
         if (this.detect.is_mobile_safari || this.detect.is_android) { // mobile keyboards are unusable on a UI like this. Not happening.
             return
         }
@@ -4687,7 +4694,24 @@ export class WasmWebBrowser extends WasmBridge {
     }
     // @end text-input
 
+    // Folder the app's own files hang from: modules of the JS bridge and crate resources.
+    // By default the page's own URL. A page that embeds the app at another path (served at
+    // /login, files in /ui/<hash>/) sets `makepadResourceRoot` before startup; `<base>` does
+    // not help, those URLs are built by hand. Same origin only: this is where code is loaded
+    // from, so a foreign root throws instead of quietly falling back.
+    resource_root() {
+        const root = window.makepadResourceRoot;
+        if (!root) return new URL(location.href);
+        const url = new URL(String(root), location.href);
+        if (url.origin !== location.origin || !url.pathname.endsWith("/")) {
+            throw new Error("makepadResourceRoot must be a same-origin folder ending in /");
+        }
+        return url;
+    }
+
     focus_keyboard_input() {
+        // The page owns the keyboard (see bind_keyboard): never take the focus.
+        if (window.makepadKeyboardEnabled === false) return;
         if (this.a11y?.enabled) {
             this.a11y.focusKeyboard();
             return;

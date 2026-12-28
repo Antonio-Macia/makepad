@@ -288,7 +288,7 @@ fn web_resource_request_path(cx: &Cx, dep_path: &str) -> String {
     }
     let mut base_path = String::new();
     if let crate::cx::OsType::Web(params) = &cx.os_type {
-        base_path = web_resource_base_path(&params.pathname);
+        base_path = web_resource_folder(&params.resource_root, &params.pathname);
     }
     if base_path.is_empty() {
         dep_path.to_string()
@@ -298,6 +298,17 @@ fn web_resource_request_path(cx: &Cx, dep_path: &str) -> String {
             base_path.trim_end_matches('/'),
             dep_path.trim_start_matches('/')
         )
+    }
+}
+
+/// The folder resources are fetched from: the root the page declared, taken literally (it is
+/// a folder even if its last segment has a dot), or the one the page itself is in.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn web_resource_folder(resource_root: &str, pathname: &str) -> String {
+    if resource_root.is_empty() {
+        web_resource_base_path(pathname)
+    } else {
+        resource_root.trim_matches('/').to_string()
     }
 }
 
@@ -598,7 +609,7 @@ impl Cx {
 
 #[cfg(test)]
 mod tests {
-    use super::{font_policy_declares_path, web_resource_base_path};
+    use super::{font_policy_declares_path, web_resource_base_path, web_resource_folder};
 
     #[test]
     fn a_resource_is_found_beside_the_executable_when_the_build_path_is_gone() {
@@ -740,6 +751,15 @@ mod tests {
             crate::FontSet::International,
             Some("makepad_widgets/resources/LXGWWenKaiRegular.ttf")
         ));
+    }
+
+    #[test]
+    fn a_declared_resource_root_wins_over_the_page_path() {
+        assert_eq!(web_resource_folder("/ui/abc123/", "/login"), "ui/abc123");
+        assert_eq!(web_resource_folder("/ui/v1.2/", "/entrar/segundo-factor"), "ui/v1.2");
+        assert_eq!(web_resource_folder("/", "/login"), "");
+        // Without one, what it always did: the page path, "/login" being taken for a folder.
+        assert_eq!(web_resource_folder("", "/app/index.html"), "app");
     }
 
     #[test]
