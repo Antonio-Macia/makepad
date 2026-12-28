@@ -1150,6 +1150,74 @@ pub fn script_mod_with(
     makepad_platform::startup_trace("widgets: widgets_mod done");
 }
 
+/// A UI registration a host runs a step at a time, over turns of its own loop.
+///
+/// `theme_mod` and `widgets_mod_with` run their whole list in one call: on the web that is one
+/// task of the page's main thread, a second or more in which the page around the canvas takes
+/// no key and no click. A host that cannot hold the page that long takes the same list from
+/// `theme_mod_steps` and `widgets_mod_with_steps` and calls `step` until it says false, giving
+/// the loop back between calls as its own budget says. The steps and their order are the ones
+/// the whole calls run, so what is registered at the end is the same.
+///
+/// It is for a first registration. A reload (a restyle, a theme switch) re-runs the app's
+/// `script_mod` whole, as it always has.
+pub struct UiSteps {
+    units: Vec<UiUnit>,
+    next: usize,
+}
+
+impl UiSteps {
+    /// How many steps are left.
+    pub fn remaining(&self) -> usize {
+        self.units.len() - self.next
+    }
+
+    /// The step `step` runs next, for a host that logs what each one cost.
+    pub fn next_name(&self) -> Option<&'static str> {
+        self.units.get(self.next).map(|unit| unit.name)
+    }
+
+    /// Run the next step. False when there was none left to run.
+    pub fn step(&mut self, vm: &mut ScriptVm) -> bool {
+        let Some(unit) = self.units.get(self.next).cloned() else { return false };
+        self.next += 1;
+        with_splash_resources(vm, |vm| (unit.run)(vm));
+        true
+    }
+
+    /// A step of the host's own, after the ones already here: what an app does between the
+    /// theme and the widgets, or after them.
+    pub fn push(&mut self, name: &'static str, run: impl Fn(&mut ScriptVm) + 'static) {
+        self.units.push(UiUnit::new(name, run));
+    }
+
+    /// `other`'s steps after the ones already here.
+    pub fn append(&mut self, other: UiSteps) {
+        self.units.extend(other.units.into_iter().skip(other.next));
+    }
+}
+
+/// `theme_mod`, as steps.
+pub fn theme_mod_steps() -> UiSteps {
+    let mut units = Vec::new();
+    theme_mod_units(&mut units);
+    UiSteps { units, next: 0 }
+}
+
+/// `widgets_mod_with`, as steps. The registration is noted and the grants read now, as that
+/// call does on entry; the steps run later.
+pub fn widgets_mod_with_steps(
+    vm: &mut ScriptVm,
+    window: WindowFamilies,
+    families: &[fn(&mut ScriptVm)],
+) -> UiSteps {
+    *vm.cx_mut().global::<Registration>() = Registration { window, families: families.to_vec() };
+    let grants = vm.cx().script_data.std.grants();
+    let mut units = Vec::new();
+    widgets_mod_with_grants_units(vm, &mut units, window, families, grants, true, IsolateWidgets::Library);
+    UiSteps { units, next: 0 }
+}
+
 // The pooled test contexts (test_cx.rs), registered with the core alone.
 #[cfg(test)]
 pub(crate) use crate::test_cx::PooledCx;

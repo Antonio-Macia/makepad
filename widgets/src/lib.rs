@@ -242,3 +242,10 @@ pub fn script_mod(vm: &mut ScriptVm) {
     let window = window_families(vm);
     makepad_widgets_core::script_mod_with(vm, window, &families(false));
 }
+
+/// `widgets_mod`, as steps a host runs over turns of its loop (see `UiSteps`): the core and
+/// the families this build's features picked, each family one step.
+pub fn widgets_mod_steps(vm: &mut ScriptVm) -> UiSteps {
+    let window = window_families(vm);
+    makepad_widgets_core::widgets_mod_with_steps(vm, window, &families(false))
+}
