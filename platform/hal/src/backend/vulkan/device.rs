@@ -979,7 +979,7 @@ impl Drop for Worker {
 pub(crate) mod compile_rank {
     /// a submitted frame or compute pass waits for it
     pub const WAITED: u8 = 0;
-    /// a draw program: the first frame is held until every one is ready
+    /// a draw program no frame waits for yet (`pipeline_wanted` lowers it when one does)
     pub const DRAW: u8 = 1;
     /// a compute kernel: the platform makes it for the first pass that dispatches it and holds
     /// that pass until it is ready, so the pass never reaches `compute_ready` to lower this

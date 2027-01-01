@@ -1359,6 +1359,15 @@ impl Gpu for Vulkan {
         state.wait(s.id);
         self.pipe.insert(s.id, id.index, Pipe { gen: id.gen, state, epoch: 0, announced: false, desc: blob.desc, layouts: Vec::new(), failures_seen: 0 }); PipeStatus::Pending
     }
+    /// The queue is shared by every draw program and kernel the app makes: without this a cold
+    /// launch waited for 35 programs to see the 6 its first frame draws.
+    fn pipeline_wanted(&mut self, sid: u32, id: Id) {
+        if let Some(p) = self.pipe.get(sid, id.index).filter(|p| p.gen == id.gen) {
+            Compilers::waited(&p.state.rank);
+        } else if let Some(p) = self.compute.get(sid, id.index).filter(|p| p.gen == id.gen) {
+            Compilers::waited(&p.rank);
+        }
+    }
     fn pipeline_wanted_in(&mut self, s: &mut Session, id: Id, layout: u32, desc: &PipelineLayout) -> bool {
         let mut physical = *desc;
         if physical.colors[0] == format::WINDOW_TARGET {

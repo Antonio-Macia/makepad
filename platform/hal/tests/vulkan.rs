@@ -1219,6 +1219,47 @@ fn a_pipeline_on_an_already_compiled_shared_program_is_answered_without_another_
     assert!(hal.close(first.session));
 }
 
+/// A pipeline a frame waits for (`PipelineWanted`) compiles before the ones queued ahead of it.
+/// The process CPU budget is held while they queue, so no compile starts before the HAL heard
+/// which one is wanted, and then one slot is given: the first answers must include the wanted one,
+/// queued last. Mutation seen red: `pipeline_wanted` left to the trait's empty default.
+#[test]
+fn a_wanted_pipeline_compiles_before_those_queued_ahead_of_it() {
+    use makepad_cpu_budget as budget;
+    const QUEUED: u32 = 48;
+    let (hal, info) = open();
+    let sid = info.session;
+    let mut held: Vec<u32> = (0..budget::cores())
+        .map(|_| budget::admit(budget::INTERACTIVE, budget::HAL, "test: hold the compiles")).collect();
+    let code = shader();
+    let mut w = CmdWriter::new(sid);
+    let wanted = Id::new(100 + QUEUED - 1, 1);
+    for i in 0..QUEUED {
+        // another stride is another program: none of them shares a compile
+        let desc = PipelineDesc { outputs: 1, instance_stride: 4 + i, ..Default::default() };
+        let blob = CmdWriter::pipeline_blob(desc, &code, &[u32::MAX, u32::MAX, u32::MAX, u32::MAX, u32::MAX, 0], &[16]);
+        w.pipeline_create(Id::new(100 + i, 1), dialect::SPIRV, Attr::default(), &blob);
+    }
+    w.pipeline_wanted(wanted);
+    hal.submit(&w.buf());
+    assert_eq!(hal.with_world(|w| w.session(sid).unwrap().stats.bad_args), 0);
+    budget::release(held.pop().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut store = EventStore::new(sid, 64, 65536);
+    let mut first = Vec::new();
+    while first.is_empty() && Instant::now() < deadline {
+        let mut buf = store.buf();
+        let n = hal.pump(10_000_000, &mut buf);
+        for (_, event) in store.reader(n, buf.arena_len) {
+            if let HalEvent::PipelineReady { pipeline } = event { first.push(pipeline); }
+        }
+    }
+    for permit in held { budget::release(permit); }
+    assert!(first.contains(&wanted), "answered before the wanted one: {first:?}");
+    assert!(first.len() < QUEUED as usize, "the queue ran out before the first pump: nothing was measured");
+    assert!(hal.close(sid));
+}
+
 /// A pass a pixel larger than its colour target (a target floored where its pass was ceiled, at
 /// a fractional scale such as 1.41) still draws: clipped to the target, never refused. Refused,
 /// the pass drew nothing every frame (Scope's Glass look and History view on a node).
