@@ -1620,8 +1620,19 @@ impl Cx {
 
     /// Creates the HAL pipelines of the shaders queued for compilation. The HAL answers each with
     /// `PipelineReady` / `PipelineFailed`.
-    pub(crate) fn fb_compile_shaders(&mut self, fb: &mut FrameBuilder) {
-        let queued: Vec<usize> = self.draw_shaders.compile_set.iter().copied().collect();
+    /// `drawn_only`: just the shaders a recorded draw uses; the others stay queued for a later call.
+    pub(crate) fn fb_compile_shaders(&mut self, fb: &mut FrameBuilder, drawn_only: bool) {
+        let mut queued = self.draw_shaders.compile_set.clone();
+        if drawn_only {
+            let mut drawn = std::collections::BTreeSet::new();
+            for list in self.draw_lists.iter_live() {
+                for index in 0..list.draw_items.len() {
+                    if let Some(call) = list.draw_items[index].kind.draw_call() { drawn.insert(call.draw_shader_id.index); }
+                }
+            }
+            queued.retain(|index| drawn.contains(index));
+        }
+        self.draw_shaders.compile_set.retain(|index| !queued.contains(index));
         for index in queued {
             let key = {
                 use std::hash::{Hash, Hasher};
@@ -1737,7 +1748,6 @@ impl Cx {
             fb.pipe_by_hash.entry(key).or_default().push(pipe);
             self.draw_shaders[index].pipeline_id = Some(pipe);
         }
-        self.draw_shaders.compile_set.clear();
     }
 
     // ------------------------------------------------------------------ the walk
@@ -3151,7 +3161,7 @@ use mod.shader
         item.instances.as_mut().unwrap().resize(slots, 0.0);
         items.draw_items.finish_recording();
 
-        cx.fb_compile_shaders(&mut fb);
+        cx.fb_compile_shaders(&mut fb, false);
         let pipeline = fb.pipes[cx.draw_shaders[shader].pipeline_id.unwrap()].id;
         hal.submit(&fb.w.buf());
         fb.submitted();

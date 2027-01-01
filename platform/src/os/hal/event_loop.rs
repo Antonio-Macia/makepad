@@ -1082,6 +1082,15 @@ impl Cx {
             || self.windows.id_iter().any(|id| !self.hal.glyph_wait.presented.contains(&hal_window_id(id)))
     }
 
+    /// Sends the queued shaders to the HAL (`drawn_only`: `Cx::fb_compile_shaders`).
+    fn hal_compile_shaders(&mut self, drawn_only: bool) {
+        if self.draw_shaders.compile_set.is_empty() { return; }
+        let _phase = crate::thread::ui_phase(crate::thread::UiPhase::PipelineUpload);
+        let mut fb = std::mem::take(&mut self.hal.frames);
+        self.fb_compile_shaders(&mut fb, drawn_only);
+        self.hal.frames = fb;
+    }
+
     /// Visible frame work: hidden hosted children keep callbacks and dirty passes pending.
     fn hal_draw_frame(&mut self) -> bool {
         // `time_fps` frames go by the tick that started the beat, not when it runs, which keeps their dues on
@@ -1130,21 +1139,17 @@ impl Cx {
                 // and this one did not: `call_draw_event` keeps it)
                 self.call_draw_event(time_now);
             }
-            if !self.draw_shaders.compile_set.is_empty() {
-                let mut fb = std::mem::take(&mut self.hal.frames);
-                {
-                    let _phase = crate::thread::ui_phase(crate::thread::UiPhase::PipelineUpload);
-                    self.fb_compile_shaders(&mut fb);
-                }
-                self.hal.frames = fb;
-            }
+            let first_frame = self.windows.id_iter().any(|id| self.hal.window_ready(id)
+                && !self.hal.glyph_wait.presented.contains(&hal_window_id(id)));
+            // The app's first frame compiles only what it draws. The shaders nothing draws yet are
+            // queued once it goes out: in a cold launch they took the compile threads from it.
+            let launching = first_frame && self.hal.glyph_wait.presented.is_empty() && makepad_hal::perfil_variante() >= 2;
+            self.hal_compile_shaders(launching);
             // Embedders must remain responsive while resources arrive. Keep the last
             // complete frame until every glyph of this draw and every pipeline it draws is
             // ready (pipelines nothing draws compile on behind it); submit just
             // requests/resources, then rebuild on a later turn. In particular, never display
             // a partial first frame or a timeout fallback.
-            let first_frame = self.windows.id_iter().any(|id| self.hal.window_ready(id)
-                && !self.hal.glyph_wait.presented.contains(&hal_window_id(id)));
             if self.hal.externally_driven || first_frame {
                 let pending_glyphs = self.hal.glyph_wait.pending.len();
                 // Later glyph waits already hold the gate; only the first frame needs both counts.
@@ -1170,6 +1175,7 @@ impl Cx {
                         fb.w.mobile_ui(makepad_hal::mobile_ui::SHADER_COMPILE_SCREEN, 0);
                         self.hal.frames = fb;
                     }
+                    if first_frame { eprintln!("[perfil] espera {} glifos={pending_glyphs} pipes={pending_pipelines}", makepad_hal::clock_ns() / 1000); }
                     if first_frame {
                         crate::cx::first_frame_hold::deferred(pending_glyphs, pending_pipelines);
                         self.first_draw.note_deferred();
@@ -1185,6 +1191,9 @@ impl Cx {
                 if first_frame {
                     crate::cx::first_frame_hold::passed();
                 }
+            }
+            if launching {
+                self.hal_compile_shaders(false);
             }
             if self.hal.glyph_wait.pending.is_empty() {
                 break;

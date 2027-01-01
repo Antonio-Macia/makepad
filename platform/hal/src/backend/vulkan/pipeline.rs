@@ -394,6 +394,9 @@ impl State {
             layout_failures: Mutex::default(), epoch: AtomicU64::new(0), blend_failed: AtomicBool::new(false), waiters: Mutex::new(Some(Vec::new())), rank: super::Compilers::rank(super::compile_rank::DRAW) })
     }
 
+    /// PERFIL (T7.18, no se integra): nombre estable del programa dentro de la corrida.
+    pub fn perfil(&self) -> String { format!("{:x}", self as *const Self as usize & 0xffffffff) }
+
     /// Session `sid` has a pipeline on this program: its pump is woken when the compile answers.
     /// A program that has already answered needs no wake (the session's own turn sees it).
     pub fn wait(&self, sid: u32) {
@@ -488,8 +491,10 @@ impl State {
         let program = self.program.get()?.as_ref().ok()?.clone();
         let key = VariantKey::new(&program, pass.key, flags);
         if let Some(made) = lock(&self.variants).get(&key) { return made.as_ref().ok().cloned(); }
+        let t0 = crate::clock_ns();
         let made = create_variant(program, pass, flags);
         if let Err(e) = &made { eprintln!("[hal-vulkan] pipeline variant: {e}"); note_refusal(e); }
+        eprintln!("[perfil] variante {} {} {} flags={flags} {}", self.perfil(), t0 / 1000, crate::clock_ns() / 1000, self.src.name);
         // out of memory is not kept: the next draw tries again (the frame skips it meanwhile)
         if made.as_ref().is_err_and(|e| out_of_memory(e)) { return None; }
         let mut variants = lock(&self.variants);

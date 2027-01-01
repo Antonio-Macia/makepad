@@ -882,7 +882,10 @@ impl Vulkan {
     /// session waiting on it (`State::wait`).
     fn compile(&self, state: &Arc<State>) {
         let job = Arc::downgrade(state); let dev = self.dev.clone(); let notify = self.mailbox.notify.clone();
+        eprintln!("[perfil] cola {} {} sale={} {}", state.perfil(), crate::clock_ns() / 1000, state.src.desc.outputs, state.src.name);
         self.compiler.push(state.rank.clone(), move || {
+            extern "C" { fn sched_getcpu() -> i32; }
+            let (t0, c0) = (crate::clock_ns(), unsafe { sched_getcpu() });
             // the pipelines that wanted it are gone (their session closed, they were
             // destroyed): no compile. A quit while an app's first pipelines were queued
             // compiled them all before the last session's close could settle the worker.
@@ -904,7 +907,9 @@ impl Vulkan {
                     made => break made,
                 }
             };
+            let t1 = crate::clock_ns();
             if let Ok(program) = &program { job.predict(program); }
+            eprintln!("[perfil] hecho {} {} {} {} cpu={}>{} {}", job.perfil(), t0 / 1000, t1 / 1000, crate::clock_ns() / 1000, c0, unsafe { sched_getcpu() }, job.src.name);
             let _ = job.program.set(program); job.epoch.fetch_add(1, Ordering::Release);
             for sid in job.answered() { notify(sid, false); }
         });
@@ -1358,6 +1363,12 @@ impl Gpu for Vulkan {
         };
         state.wait(s.id);
         self.pipe.insert(s.id, id.index, Pipe { gen: id.gen, state, epoch: 0, announced: false, desc: blob.desc, layouts: Vec::new(), failures_seen: 0 }); PipeStatus::Pending
+    }
+    fn pipeline_wanted(&mut self, sid: u32, id: Id) {
+        if let Some(p) = self.pipe.get(sid, id.index).filter(|p| p.gen == id.gen) {
+            eprintln!("[perfil] pedido {} {} {}", p.state.perfil(), crate::clock_ns() / 1000, p.state.src.name);
+            if crate::perfil_variante() >= 1 { Compilers::waited(&p.state.rank); }
+        }
     }
     fn pipeline_wanted_in(&mut self, s: &mut Session, id: Id, layout: u32, desc: &PipelineLayout) -> bool {
         let mut physical = *desc;

@@ -59,6 +59,18 @@ pub mod call_scope;
 pub mod completion;
 pub mod confine;
 pub mod desktop_capture;
+/// PERFIL (T7.18, no se integra): `setprop debug.brasa.variante 0|1|2`.
+pub fn perfil_variante() -> u32 {
+    #[cfg(target_os = "android")]
+    {
+        extern "C" { fn __system_property_get(n: *const std::ffi::c_char, v: *mut u8) -> i32; }
+        let mut v = [0u8; 92];
+        unsafe { __system_property_get(c"debug.brasa.variante".as_ptr(), v.as_mut_ptr()); }
+        return (v[0] as u32).saturating_sub(48);
+    }
+    #[cfg(not(target_os = "android"))]
+    2
+}
 pub mod clock;
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 mod xr_carry;

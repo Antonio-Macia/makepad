@@ -1643,6 +1643,8 @@ pub fn startup_trace_first_present() {
         report_first_present();
         relax_first_present();
         print_first_present(presented_at);
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("[perfil] cristal {}", makepad_hal::clock_ns() / 1000);
         startup_trace("FIRST PRESENT ON GLASS");
         startup_trace_flush("cumulative at first present");
         crate::restart::first_present();
