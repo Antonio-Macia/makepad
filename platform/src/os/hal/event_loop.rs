@@ -701,8 +701,14 @@ impl Cx {
                     self.hal.frames.w.frame_request(hal_window_id(id));
                 }
                 reasked = asked && requested.is_some();
-                requested = Some(std::time::Instant::now());
-                if asked { loop_watch::requested(requested.unwrap()); }
+                // Only a request that was made counts. With no window ready yet (startup: the app has
+                // work before the HAL confirms its window) nothing is asked, and noting it as asked
+                // held the first frame for the whole of `REREQUEST`. As in upstream/work.
+                if asked {
+                    let now = std::time::Instant::now();
+                    requested = Some(now);
+                    loop_watch::requested(now);
+                }
             }
             self.hal_run_tasks();
             self.hal_submit_batch();
