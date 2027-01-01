@@ -144,6 +144,9 @@ pub struct CxDrawShaders {
     #[cfg(target_arch = "wasm32")]
     pub os_shaders: Vec<CxOsDrawShader>,
     pub compile_set: BTreeSet<usize>,
+    /// Shaders of `compile_set` a caller with a fallback asked about ([`Self::asked_queued`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    asked: std::cell::RefCell<BTreeSet<usize>>,
     /// Explicit const-table mode override; None = decide from the
     /// environment / remote bridge (see `Cx::shader_const_table_mode`).
     pub const_table_mode: Option<bool>,
@@ -171,6 +174,27 @@ pub struct CxDrawShaders {
     //pub fingerprints: Vec<DrawShaderFingerprint>,
     //pub error_set: HashSet<DrawShaderPtr>,
     // pub error_fingerprints: Vec<Vec<LiveNode >>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CxDrawShaders {
+    /// A caller with a fallback asked whether shader `index` can draw, and no pipeline exists for
+    /// it yet: the frame would draw it, so the launch does not hold it back
+    /// ([`Self::take_queued`]). Once its pipeline is made, `FrameBuilder::probed_unready` says it.
+    pub(crate) fn asked_queued(&self, index: usize) {
+        if self.compile_set.contains(&index) { self.asked.borrow_mut().insert(index); }
+    }
+
+    /// Takes the shaders to compile now out of the queue: all of them, or with `drawn` only
+    /// those it holds and those asked about. The others stay queued for a later call.
+    pub(crate) fn take_queued(&mut self, drawn: Option<&BTreeSet<usize>>) -> BTreeSet<usize> {
+        let asked = std::mem::take(self.asked.get_mut());
+        let Some(drawn) = drawn else { return std::mem::take(&mut self.compile_set) };
+        let (now, later) = std::mem::take(&mut self.compile_set).into_iter()
+            .partition(|index| drawn.contains(index) || asked.contains(index));
+        self.compile_set = later;
+        now
+    }
 }
 
 impl CxDrawShaders {

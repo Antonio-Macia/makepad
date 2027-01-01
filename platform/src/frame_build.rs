@@ -1620,8 +1620,19 @@ impl Cx {
 
     /// Creates the HAL pipelines of the shaders queued for compilation. The HAL answers each with
     /// `PipelineReady` / `PipelineFailed`.
-    pub(crate) fn fb_compile_shaders(&mut self, fb: &mut FrameBuilder) {
-        let queued: Vec<usize> = self.draw_shaders.compile_set.iter().copied().collect();
+    /// `drawn_only`: just the shaders a recorded draw uses or a caller asked about; the others
+    /// stay queued for a later call.
+    pub(crate) fn fb_compile_shaders(&mut self, fb: &mut FrameBuilder, drawn_only: bool) {
+        let drawn = drawn_only.then(|| {
+            let mut drawn = std::collections::BTreeSet::new();
+            for list in self.draw_lists.iter_live() {
+                for index in 0..list.draw_items.len() {
+                    if let Some(call) = list.draw_items[index].kind.draw_call() { drawn.insert(call.draw_shader_id.index); }
+                }
+            }
+            drawn
+        });
+        let queued = self.draw_shaders.take_queued(drawn.as_ref());
         for index in queued {
             let key = {
                 use std::hash::{Hash, Hasher};
@@ -1737,7 +1748,6 @@ impl Cx {
             fb.pipe_by_hash.entry(key).or_default().push(pipe);
             self.draw_shaders[index].pipeline_id = Some(pipe);
         }
-        self.draw_shaders.compile_set.clear();
     }
 
     // ------------------------------------------------------------------ the walk
@@ -3151,7 +3161,7 @@ use mod.shader
         item.instances.as_mut().unwrap().resize(slots, 0.0);
         items.draw_items.finish_recording();
 
-        cx.fb_compile_shaders(&mut fb);
+        cx.fb_compile_shaders(&mut fb, false);
         let pipeline = fb.pipes[cx.draw_shaders[shader].pipeline_id.unwrap()].id;
         hal.submit(&fb.w.buf());
         fb.submitted();
@@ -3864,6 +3874,32 @@ use mod.shader
             "a first paint with a compiling HAL pipeline emits one draw with all four blocks");
         assert!(!fb.pass_whole, "the pipeline is still compiling");
         assert!(fb.pipes[1].drawn_unready, "the first paint requested the compiling pipeline");
+    }
+
+    /// The launch's first frame compiles what it draws and what a caller with a fallback asked
+    /// about; the rest stays queued, in the same order, and goes with the next full call.
+    /// Mutations seen red: every shader taken at once; `asked` left out of `take_queued`.
+    #[test]
+    fn a_launch_queues_only_what_its_first_frame_draws_or_asks_about() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut fb = FrameBuilder::default();
+        let (pass, list, target) = texture_pass(&mut cx);
+        let drawn = shader(&mut cx, None);
+        let asked = shader(&mut cx, None);
+        let asked_in = shader(&mut cx, None);
+        let idle = shader(&mut cx, None);
+        record_draw(&mut cx, &list, drawn);
+        let id = |index| crate::draw_shader::DrawShaderId { index };
+        assert!(!cx.is_draw_shader_window_ready(id(asked)));
+        assert!(!cx.is_draw_shader_layout_ready(id(asked_in), || None));
+        cx.fb_compile_shaders(&mut fb, true);
+        let made = |cx: &Cx, index: usize| cx.draw_shaders.shaders[index].pipeline_id.is_some();
+        assert!(made(&cx, drawn) && made(&cx, asked) && made(&cx, asked_in), "what the frame draws or would draw");
+        assert!(!made(&cx, idle), "nothing draws it yet");
+        assert_eq!(cx.draw_shaders.compile_set.iter().copied().collect::<Vec<_>>(), [idle], "and it stays queued");
+        cx.fb_compile_shaders(&mut fb, false);
+        assert!(made(&cx, idle) && cx.draw_shaders.compile_set.is_empty(), "the frame out, the rest compiles");
+        drop((pass, target));
     }
 
     /// A window's first frame waits for the pipelines it draws, not for every pipeline made:

@@ -193,3 +193,16 @@ el idioma de la barra lo decide Brasa con `a11y: {label}`, que gana al fallback)
   antes de que el HAL confirme la ventana: no se pedía nada a nadie, se apuntaba como pedido y el primer fotograma esperaba
   `REREQUEST` (500 ms). Es el cambio de `upstream/work` (`fc3825f51`); **se borra cuando la base lo traiga**. Medido en
   Windows con `banco_arranque` de Brasa: 1.149 → 672 ms del proceso al primer fotograma (n=5, dos tandas alternadas).
+
+## La primera apertura: compilar antes lo que se va a ver (01-01-2027)
+
+Medido con `banco_arranque` y `banco_fluidez` de Brasa en el S9+, recién instalada
+(`docs/evidencia/2027-01-01-t718-primera-apertura/` en Brasa). Dos cambios; `upstream/work` del 22-12 no trae ninguno:
+
+- **A** · `platform/hal/src/backend/vulkan/mod.rs`, `pipeline_wanted`: Vulkan atiende el aviso de «este sombreador lo espera un
+  fotograma», como ya hacía Direct3D 11. Antes caía en el método vacío del trait.
+- **B** · `event_loop.rs` (`hal_draw_frame`), `frame_build.rs` (`fb_compile_shaders`) y `draw_shader.rs` (`take_queued`): hasta el
+  primer fotograma de la app sólo se encolan los sombreadores que dibuja o por los que alguien ha preguntado
+  (`is_draw_shader_window_ready`); el resto, al salir ese fotograma. Vale para todo lo que usa el HAL; la web no pasa por aquí.
+- Tests: `a_wanted_pipeline_compiles_before_those_queued_ahead_of_it` (sólo Linux/Android, pide un Vulkan de verdad) y
+  `a_launch_queues_only_what_its_first_frame_draws_or_asks_about`.

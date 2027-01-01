@@ -666,7 +666,9 @@ impl Cx {
     /// Asking counts: a pipeline asked for while it compiles is one the frame would draw (a frame
     /// that waits waits for it, and it goes ahead in the HAL's compile queue).
     pub fn is_draw_shader_window_ready(&self, shader_id: crate::draw_shader::DrawShaderId) -> bool {
-        let ready = self.draw_shaders.shaders[shader_id.index].pipeline_id.is_some_and(|pipe| {
+        let pipeline = self.draw_shaders.shaders[shader_id.index].pipeline_id;
+        if pipeline.is_none() { self.draw_shaders.asked_queued(shader_id.index); }
+        let ready = pipeline.is_some_and(|pipe| {
             let ready = self.hal.frames.pipeline_is_ready(pipe);
             if !ready { self.hal.frames.probed_unready(pipe); }
             ready
@@ -683,7 +685,9 @@ impl Cx {
     pub(crate) fn is_draw_shader_layout_ready(&self, shader: crate::draw_shader::DrawShaderId, layout: impl FnOnce() -> Option<makepad_hal::cmds::PipelineLayout>) -> bool {
         // Headless completes pipeline creation synchronously and has no render-target state.
         if self.hal.info.is_some_and(|info| info.backend == makepad_hal::backend_id::HEADLESS) { return true; }
-        let ready = !self.hal.device_lost && self.draw_shaders[shader.index].pipeline_id.is_some_and(|pipe| {
+        let pipeline = self.draw_shaders[shader.index].pipeline_id;
+        if pipeline.is_none() { self.draw_shaders.asked_queued(shader.index); }
+        let ready = !self.hal.device_lost && pipeline.is_some_and(|pipe| {
             layout().is_some_and(|desc| self.hal.frames.pipeline_ready_in(pipe, desc))
         });
         if !ready { self.hal.frames.asked_unready(); }
