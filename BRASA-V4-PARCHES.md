@@ -186,3 +186,10 @@ el idioma de la barra lo decide Brasa con `a11y: {label}`, que gana al fallback)
   `__stack_high`, que pone `wasm-ld`. Un worker tiene la pila en otro sitio y sigue con el valor prudente.
 - `platform/hal/…/win32/a11y.rs`: se publica `UIA_HeadingLevelPropertyId`. Antes sólo salía `Level`, que el
   Narrador y NVDA no usan para saltar de título en título.
+
+## La espera de 500 ms antes del primer fotograma (01-01-2027)
+
+- `platform/src/os/hal/event_loop.rs`: una petición de fotograma sólo cuenta como hecha si se hizo. Al arrancar hay trabajo
+  antes de que el HAL confirme la ventana: no se pedía nada a nadie, se apuntaba como pedido y el primer fotograma esperaba
+  `REREQUEST` (500 ms). Es el cambio de `upstream/work` (`fc3825f51`); **se borra cuando la base lo traiga**. Medido en
+  Windows con `banco_arranque` de Brasa: 1.149 → 672 ms del proceso al primer fotograma (n=5, dos tandas alternadas).
