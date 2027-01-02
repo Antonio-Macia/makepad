@@ -1670,6 +1670,7 @@ impl Cx {
                 self.live_edit_apply = crate::makepad_script::Apply::Rebake;
                 self.call_event_handler(&Event::LiveEdit);
                 self.redraw_all();
+                makepad_hal::perfil("giro: releido");
             }
             LiveEditTrigger::None => {
                 if self.pending_script_reapply {

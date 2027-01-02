@@ -1142,6 +1142,7 @@ impl Cx {
                 // (a frame drawn again below still paints what an earlier drawing of it recorded
                 // and this one did not: `call_draw_event` keeps it)
                 self.call_draw_event(time_now);
+                makepad_hal::perfil("giro: dibujado");
             }
             let first_frame = self.windows.id_iter().any(|id| self.hal.window_ready(id)
                 && !self.hal.glyph_wait.presented.contains(&hal_window_id(id)));
