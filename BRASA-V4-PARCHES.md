@@ -217,3 +217,19 @@ En Android los márgenes llegan después de `Startup`, y cada cambio repetía to
   ejecución no se ve; un comentario que lo nombre cuenta como uso.
 - Tests: `safe_inset_tests` (2), con tres mutaciones rojas. En el S9+, `examples/counter`, que sí lo nombra, sigue apartando su botón
   de la barra de estado. Girar el S9+ no cambia los márgenes, así que ahí no ahorra nada; con muesca, sin probar.
+
+## Windows: la gráfica se abre en otro hilo mientras se monta la app (02-01-2027)
+
+Aprobado por Antonio. `banco_arranque` de Brasa, Quadro P2200, 10 parejas alternadas: 492 → 321 ms del proceso al primer fotograma; según
+`PrintWindow`, 515 → 325 hasta el contenido definitivo, menos en 10 de 10 y la misma imagen.
+
+- `d3d11/device.rs` (`open_ahead`, `take_or_new`) hace el dispositivo en un hilo; `hal_open` lo recoge. Qué hacer si falla lo sigue
+  decidiendo `D3d11::new`: los mismos intentos, el mismo diálogo.
+- `event_loop.rs` (`hal_mount_ahead`) monta la app con `Event::AppMount`, interno: sólo lo atiende el cierre de `app_main!`. `Startup` llega
+  como siempre y encuentra la app hecha.
+- 🔴 **Montar compila los sombreadores**, y para qué lenguaje lo dice `hal.info`. Sin ponerlo antes salen en Metal, fallan todos y la ventana
+  se enseña vacía (y antes: parecía una mejora mayor). Lo fijo de D3D11 sale de `info_before_device`, la misma función que usa la sesión.
+- No se adelanta: apps hospedadas, `--remote`, guiones, ventanas ocultas, servicios que sobreviven al escritorio, ni otro HAL ya abierto.
+- Una app que lea `gpu_info` **dentro de `script_mod`** o al construirse ve los valores por defecto; en `Startup` ya están.
+- Tests: `a_session_takes_the_device_made_ahead_once`, `an_app_is_mounted_ahead_for_the_dialect_of_its_session`,
+  `an_app_mounted_ahead_is_built_once_and_hears_only_startup`; seis mutaciones, las seis rojas.
