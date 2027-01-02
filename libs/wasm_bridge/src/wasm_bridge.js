@@ -198,11 +198,16 @@ export class WasmBridge {
 
     // FNV-1a, 64 bits, over the UTF-8 bytes of `text`; 16 lowercase hex digits (see F1 above).
     static fnv1a64(text) {
-        let hash = 0xcbf29ce484222325n;
+        // In two 32-bit halves, not BigInt: the text is long and this runs before the first frame
+        // (27 ms on a 2018 phone). The prime is 2^40 + 0x1b3, and a half times 0x1b3 fits a double.
+        let hi = 0xcbf29ce4, lo = 0x84222325;
         for (const byte of new TextEncoder().encode(text)) {
-            hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+            const low = ((lo ^ byte) >>> 0);
+            const product = low * 0x1b3;
+            hi = (hi * 0x1b3 + Math.floor(product / 0x100000000) + ((low << 8) >>> 0)) % 0x100000000;
+            lo = product >>> 0;
         }
-        return hash.toString(16).padStart(16, "0");
+        return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
     }
 
     // A runtime may be built without the handlers of features its app does

@@ -919,6 +919,47 @@ impl ScriptTokenizer {
         self.tokenize_up_to(new_chars, heap, usize::MAX)
     }
 
+    /// Consumes the characters at the head of `text` that only lengthen what is being read: blanks,
+    /// an identifier, a comment, a string. Returns how many bytes. They change no state and emit no
+    /// token, so the loop below would do for each exactly what is done here once for all of them.
+    /// ASCII only: positions count characters, and here a byte is one.
+    fn take_run(&mut self, text: &str) -> usize {
+        let bytes = text.as_bytes();
+        let blank = |b: u8| matches!(b, b' ' | b'\t'..=b'\r');
+        let n = match self.state {
+            State::Whitespace => bytes.iter().position(|&b| !blank(b)),
+            State::Identifier => bytes.iter().position(|&b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'$')),
+            State::LineComment => bytes.iter().position(|&b| b == b'\n' || !b.is_ascii()),
+            State::BlockComment(_) => bytes.iter().position(|&b| b == b'*' || !b.is_ascii()),
+            // The first character pushes the unfinished token: the loop's.
+            State::String(double) if matches!(self.tokens.last(), Some(ScriptTokenPos { token: ScriptToken::StringUnfinished, .. })) => {
+                let close = if double { b'"' } else { b'\'' };
+                bytes.iter().position(|&b| b == close || b == b'\\' || !b.is_ascii())
+            }
+            _ => return 0,
+        }.unwrap_or(bytes.len());
+        if n == 0 { return 0; }
+        let run = &text[..n];
+        match self.state {
+            State::Identifier => self.temp.push_str(run),
+            State::String(_) => self.unfinished.push_str(run),
+            _ => {}
+        }
+        if !matches!(self.state, State::Identifier) {
+            for (i, &b) in run.as_bytes().iter().enumerate() {
+                if b == b'\n' {
+                    self.line_starts.push((self.pos + i + 1) as u32);
+                    self.newline_pending = true;
+                }
+                self.space_pending |= blank(b);
+            }
+        }
+        self.original.push_str(run);
+        self.pos += n;
+        self.tok_end = self.pos - 1;
+        n
+    }
+
     // Keep the first excess token for its diagnostic location. A single
     // character can terminate a number, a suffix and a delimiter together.
     pub(crate) fn tokenize_up_to(&mut self, new_chars: &str, heap: &mut ScriptHeap, max_tokens: usize) -> &[ScriptTokenPos] {
@@ -972,13 +1013,16 @@ impl ScriptTokenizer {
             self.tokens.len()
         };
 
-        while let Some(c) = iter.next() {
+        loop {
             if self.tokens.len() > max_tokens { break; }
+            let run = self.take_run(iter.as_str());
+            if run > 0 { iter = iter.as_str()[run..].chars(); }
+            let Some(c) = iter.next() else { break };
             self.original.push(c);
             self.pos += 1;
             self.tok_end = self.pos - 1;
-            if self.state == State::Number
-                && self.unit_start.is_some()
+            if self.unit_start.is_some()
+                && matches!(self.state, State::Number)
                 && self.temp.ends_with('%')
                 && (c.is_alphanumeric() || matches!(c, '_' | '$' | '(' | '='))
             {
@@ -995,7 +1039,7 @@ impl ScriptTokenizer {
                 self.state = State::Operator;
             }
             // Snapshot after replay so extending '%' to '%=' keeps its start.
-            let was_lexing = self.state.lexing_token() && !(self.state == State::Operator && self.temp.is_empty());
+            let was_lexing = self.state.lexing_token() && !(self.temp.is_empty() && matches!(self.state, State::Operator));
             let was_in_string = self.state.in_string();
             let tokens_before = self.tokens.len();
             if c == '\n' {
@@ -1003,7 +1047,7 @@ impl ScriptTokenizer {
             }
             // A suffix consumes a whole identifier run. Its terminator belongs
             // to the next token; degree and percent signs end it by themselves.
-            if self.state == State::Number && self.unit_start.is_some()
+            if self.unit_start.is_some() && matches!(self.state, State::Number)
                 && (self.temp.ends_with(['°', '%']) || !(c.is_alphanumeric() || c == '_' || c == '$'))
             {
                 self.emit_f64();
@@ -1075,51 +1119,33 @@ impl ScriptTokenizer {
                     }
                 }
                 State::Operator => {
-                    // Helper to check if a string is a valid operator or valid prefix of an operator
+                    // Read by bytes: one comparison after another against every spelling was a tenth of
+                    // the time spent lexing a module.
                     fn is_valid_operator(s: &str) -> bool {
-                        matches!(
-                            s,
-                            // Single character operators
-                            "!" | "~" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" |
-                            "<" | ">" | "=" | "." | "?" | ":" | "@" |
-                            // Double character operators
-                            "==" | "!=" | "<=" | ">=" | "&&" | "||" | "|?" | "??" |
-                            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | ":=" |
-                            "<<" | ">>" | ".." | "->" | ".?" | ">:" | "<:" | "^:" | "+:" | "?=" |
-                            "++" | "-:" | "=>" |
-                            "/*" | "//" |
-                            // Triple character operators
-                            "===" | "!==" | "<<=" | ">>=" | "..."
-                        )
+                        match *s.as_bytes() {
+                            [a] => matches!(a, b'!' | b'~' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^'
+                                | b'<' | b'>' | b'=' | b'.' | b'?' | b':' | b'@'),
+                            [a, b'='] => matches!(a, b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%'
+                                | b'&' | b'|' | b'^' | b':' | b'?'),
+                            [a, b':'] => matches!(a, b'>' | b'<' | b'^' | b'+' | b'-'),
+                            [a, b'?'] => matches!(a, b'|' | b'?' | b'.'),
+                            [a, b'>'] => matches!(a, b'>' | b'-' | b'='),
+                            [b'&', b'&'] | [b'|', b'|'] | [b'<', b'<'] | [b'.', b'.'] | [b'+', b'+']
+                            | [b'/', b'*'] | [b'/', b'/'] => true,
+                            [b'=', b'=', b'='] | [b'!', b'=', b'='] | [b'<', b'<', b'='] | [b'>', b'>', b'=']
+                            | [b'.', b'.', b'.'] => true,
+                            _ => false,
+                        }
                     }
 
+                    // Could `s` be the start of a longer operator?
                     fn could_be_operator_prefix(s: &str) -> bool {
-                        // Check if s could be the start of a valid multi-char operator
-                        matches!(
-                            s,
-                            // Single chars that could become 2-char operators
-                            "!" |  // !=, !==
-                            "=" |  // ==, ===
-                            "<" |  // <=, <<, <:, <<=
-                            ">" |  // >=, >>, >:, >>=
-                            "&" |  // &&
-                            "|" |  // ||, |?, |=
-                            "+" |  // +=, +:, ++
-                            "-" |  // -=, ->, -:
-                            "*" |  // *=
-                            "/" |  // /=, /*, //
-                            "%" |  // %=
-                            "^" |  // ^=, ^:
-                            ":" |  // :=
-                            "." |  // .., .?, ...
-                            "?" |  // ?=, ??
-                            // Double chars that could become 3-char operators
-                            "==" | // ===
-                            "!=" | // !==
-                            "<<" | // <<=
-                            ">>" | // >>=
-                            ".." // ...
-                        )
+                        match *s.as_bytes() {
+                            [a] => matches!(a, b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b'+' | b'-' | b'*' | b'/'
+                                | b'%' | b'^' | b':' | b'.' | b'?'),
+                            [b'=', b'='] | [b'!', b'='] | [b'<', b'<'] | [b'>', b'>'] | [b'.', b'.'] => true,
+                            _ => false,
+                        }
                     }
 
                     // Special case: @( starts a RustValue
@@ -1166,14 +1192,10 @@ impl ScriptTokenizer {
                         self.state = State::Whitespace;
                     } else if is_operator(c) {
                         // Try to extend the current operator
-                        let mut extended = self.temp.clone();
-                        extended.push(c);
-
-                        if is_valid_operator(&extended) || could_be_operator_prefix(&extended) {
-                            // Valid extension, keep building
-                            self.temp.push(c);
-                        } else {
+                        self.temp.push(c);
+                        if !is_valid_operator(&self.temp) && !could_be_operator_prefix(&self.temp) {
                             // Can't extend - emit current operator and start new one
+                            self.temp.pop();
                             self.emit_operator();
                             self.temp.push(c);
                         }
