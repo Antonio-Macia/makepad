@@ -462,6 +462,28 @@ impl Cx {
             windows |= open_flags::WINDOW_MANAGER;
         }
         let req = OpenReq::from_env(app_key(), windows, dpi_hint);
+        // PERFIL (T7.18): variante 1 = el dispositivo en otro hilo y la app montada mientras.
+        let ahead = cfg!(windows) && makepad_hal::perfil_variante() == 1 && !hosted && windows == 0
+            && !crate::app_main::outlives_window_manager() // (may fall back to headless, another dialect)
+            && req.backend == makepad_hal::backend_id::D3D11 && req.flags & open_flags::OFFSCREEN_WINDOWS == 0;
+        makepad_hal::perfil(if ahead { "hal_run: adelantado" } else { "hal_run: en fila" });
+        if ahead {
+            makepad_hal::open_device_ahead();
+            self.initialize_memory_budget();
+            self.warm_task_pool();
+            // Mounting compiles the draw shaders, and for what is in `hal.info`: what D3D11 answers on
+            // every device, WARP too. `hal_take_info` puts the whole answer in its place.
+            use info_flags as f;
+            self.hal.info = Some(makepad_hal::HalInfo {
+                backend: makepad_hal::backend_id::D3D11, dialect: makepad_hal::dialect::HLSL, msaa: 1,
+                flags: f::GPU_TIMESTAMPS | f::WINDOW_BADGES | f::WINDOW_LAYERS | f::COMPUTE | f::DRAW_STORAGE_BUFFERS | f::DEVICE_RESET | f::DISPLAY_CLOCK | f::CLIENT_CHROME,
+                ..Default::default()
+            });
+            let antes = self.hal.frames.perfil_escrito();
+            self.inner_call_event_handler(&Event::AppMount);
+            let despues = self.hal.frames.perfil_escrito();
+            makepad_hal::perfil(&format!("montada: ordenes antes {antes} / despues {despues}"));
+        }
         makepad_hal::perfil("hal_run: antes de hal_open");
         let mut info = hal_open(&req);
         makepad_hal::perfil("hal_run: hal_open");

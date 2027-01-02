@@ -95,6 +95,10 @@ pub enum Event {
     ///
     /// [`onCreate`]: https://developer.android.com/reference/android/app/Activity#onCreate(android.os.Bundle)
     Startup,
+    /// Internal: the app is built now, ahead of `Startup` and of the HAL session (T7.18). Only
+    /// the closure `app_main!` makes acts on it; no app or widget ever gets it.
+    #[doc(hidden)]
+    AppMount,
     /// A semantic request addressed to one widget uid.
     A11yAction(makepad_a11y::ActionRequest),
     /// The application is being shut down is about to close and be destroyed.
@@ -442,6 +446,7 @@ impl Event {
         match v {
             94 => "A11yAction",
             1 => "Startup",
+            105 => "AppMount",
             2 => "Shutdown",
             67 => "QuitRequested",
 
@@ -566,6 +571,7 @@ impl Event {
         match self {
             Self::A11yAction(_) => 94,
             Self::Startup => 1,
+            Self::AppMount => 105,
             Self::Shutdown => 2,
             Self::QuitRequested(_) => 67,
 

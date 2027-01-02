@@ -555,7 +555,8 @@ macro_rules! _app_main_event_closure {
         let mut app_value: Option<$crate::ScriptObjectRef> = None;
         let mut configure = $crate::app_main_configure($configure);
         Box::new(move |cx: &mut Cx, event: &Event| {
-            if let Event::Startup = event {
+            // Built once: at `AppMount` when the loop builds it ahead of the session, else here.
+            if matches!(event, Event::AppMount) || (matches!(event, Event::Startup) && app.is_none()) {
                 // The binary's say before anything of the app runs: what
                 // this build is, as globals on `Cx` the app's `script_mod`
                 // and startup read (`app_main!`'s `configure:` clause).
@@ -577,6 +578,9 @@ macro_rules! _app_main_event_closure {
                 }));
                 $crate::startup_trace("Startup: handler done");
                 cx.start_hot_reload_file_observer_if_requested();
+            }
+            if let Event::AppMount = event {
+                return;
             }
             if let Event::LiveEdit = event {
                 let style_reload = std::mem::take(&mut cx.pending_style_reload);

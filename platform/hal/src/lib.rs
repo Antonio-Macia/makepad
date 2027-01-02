@@ -71,6 +71,24 @@ pub fn perfil_variante() -> u32 {
     #[cfg(not(target_os = "android"))]
     std::env::var("BRASA_VARIANTE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
+/// PERFIL: copias de mas a la pantalla en cada fotograma (`setprop debug.brasa.copias N`), leida una vez.
+#[cfg(target_os = "android")]
+pub fn perfil_copias() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        extern "C" { fn __system_property_get(n: *const std::ffi::c_char, v: *mut u8) -> i32; }
+        let mut v = [0u8; 92];
+        unsafe { __system_property_get(c"debug.brasa.copias".as_ptr(), v.as_mut_ptr()); }
+        (v[0] as u32).saturating_sub(48)
+    })
+}
+#[cfg(not(target_os = "android"))]
+pub fn perfil_copias() -> u32 { 0 }
+/// PERFIL (T7.18): el dispositivo de Direct3D se empieza a hacer en otro hilo.
+pub fn open_device_ahead() {
+    #[cfg(windows)]
+    backend::windows::d3d11::device::open_ahead();
+}
 /// PERFIL: una marca con la hora del reloj monotono, en us.
 pub fn perfil(what: &str) {
     eprintln!("[perfil] marca {} {what}", clock_ns() / 1000);

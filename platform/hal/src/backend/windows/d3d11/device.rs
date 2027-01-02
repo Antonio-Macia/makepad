@@ -355,6 +355,26 @@ pub fn explain_unavailable(detail: &str) {
     }
 }
 
+/// The device the opening thread of `open_ahead` is making, for the first backend open to take.
+static AHEAD: Mutex<Option<std::thread::JoinHandle<Result<Arc<Device>, String>>>> = Mutex::new(None);
+
+/// Starts making the device on a thread of its own (T7.18): loading the driver is most of what a
+/// start waits for, and it needs nothing of the app. Only who calls `Device::new` changes; what
+/// its result means is decided where it always was (`D3d11::new`).
+pub fn open_ahead() {
+    let mut ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+    if ahead.is_none() {
+        *ahead = std::thread::Builder::new().name("hal-d3d11-open".into()).spawn(Device::new).ok();
+    }
+}
+
+/// What `open_ahead` made, waiting for it; `None` when nothing was started (or its thread
+/// panicked): the caller makes the device itself.
+pub fn take_ahead() -> Option<Result<Arc<Device>, String>> {
+    let thread = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    thread.join().ok()
+}
+
 impl Device {
     pub fn new() -> Result<Arc<Device>, String> {
         let force = std::env::var(FORCE_FAIL_ENV).unwrap_or_default();

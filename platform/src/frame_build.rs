@@ -446,6 +446,13 @@ impl FrameBuilder {
         self.w.set_uniform_align(align);
     }
 
+    /// PERFIL (T7.18): todo lo que `open` tira si alguien lo escribe antes de la sesión.
+    pub(crate) fn perfil_escrito(&self) -> String {
+        format!("cmds={} strings={} live_names={} tex={} lent={} geo={} ubuf={} pipes={} slabs={} layouts={} asked={} probes={}",
+            self.w.len(), self.strings.len(), self.live_names.len(), self.tex.len(), self.lent.len(), self.geo.len(),
+            self.ubuf.len(), self.pipes.len(), self.slabs.len(), self.layouts.borrow().len(), self.asked.get(), self.probes.get())
+    }
+
     pub(crate) fn open(&mut self, session: u32, info: HalInfo) {
         // A reattached Cx can still hold handles from its closed session.
         self.regions.store.drop_all();
