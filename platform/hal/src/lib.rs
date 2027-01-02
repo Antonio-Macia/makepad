@@ -1611,6 +1611,27 @@ pub fn with_launch<R>(launch: &DomainLaunch, f: impl FnOnce() -> R) -> R {
     out
 }
 
+/// Starts making the GPU device of the session `req` will open, on a thread of its own, and answers
+/// what that session is known to say already (no session id, nothing the device decides), so the app
+/// can be mounted meanwhile. `hal_open` with the same request takes the device. Only Direct3D 11
+/// with windows of its own; `backend` is `NONE` when nothing was started: open as always.
+#[relax_api]
+pub fn open_device_ahead(req: &OpenReq) -> HalInfo {
+    // (a domain's app, or a HAL that runs already, makes no device: nobody would take this one)
+    #[cfg(windows)]
+    let makes_one = req.parent == 0 && LAUNCH.with(|l| l.get()).is_none() && {
+        let st = lock(&Hal::global().state);
+        st.backend.is_none() && !st.exited
+    };
+    #[cfg(windows)]
+    if makes_one && req.backend == backend_id::D3D11 && req.flags & open_flags::OFFSCREEN_WINDOWS == 0 {
+        backend::windows::d3d11::device::open_ahead();
+        return backend::windows::d3d11::info_before_device(true);
+    }
+    let _ = req;
+    HalInfo { backend: backend_id::NONE, ..Default::default() }
+}
+
 /// Opens a session: its id and the backend's capabilities (shader dialect, formats, MSAA, dpi,
 /// limits), which select the shader codegen before the first CmdBuf. Once per session.
 #[relax_api]

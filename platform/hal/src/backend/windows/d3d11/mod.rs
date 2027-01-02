@@ -137,9 +137,36 @@ pub struct D3d11 {
     simulate_at_ns: Option<u64>,
 }
 
+/// What a D3D11 session answers whatever the device is, WARP included: `D3d11::new` adds what it
+/// asks the device to this, and an app mounted before there is one (`open_device_ahead`) compiles
+/// its shaders for it.
+pub fn info_before_device(windowed: bool) -> HalInfo {
+    // offscreen too: a badge layer is composed into the retained image's copy either way
+    let mut flags = info_flags::GPU_TIMESTAMPS | info_flags::WINDOW_BADGES | info_flags::WINDOW_LAYERS | info_flags::COMPUTE | info_flags::DRAW_STORAGE_BUFFERS | info_flags::DEVICE_RESET;
+    if windowed {
+        // apps draw their own captions on Windows
+        flags |= info_flags::DISPLAY_CLOCK | info_flags::CLIENT_CHROME;
+    }
+    HalInfo {
+        uniform_align: 256,
+        max_uniform_block: 65_536,
+        backend: backend_id::D3D11,
+        dialect: dialect::HLSL,
+        msaa: 1,
+        dpi: 1.0,
+        flags,
+        max_workgroup_size: [1024, 1024, 64],
+        max_workgroup_invocations: 1024,
+        max_texture: 16384,
+        max_window: [16384, 16384],
+        max_buffer: (u32::MAX as u64) & !15,
+        ..Default::default()
+    }
+}
+
 impl D3d11 {
     pub fn new(flags: u32, wake: Arc<dyn Fn() + Send + Sync>, notify: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
-        let dev = Device::new().inspect_err(|e| {
+        let dev = device::take_or_new().inspect_err(|e| {
             // hidden-window runs (tests, servers) have nobody to read a dialog
             if flags & open_flags::OFFSCREEN_WINDOWS == 0 {
                 device::explain_unavailable(e);
@@ -153,29 +180,13 @@ impl D3d11 {
             None
         };
         let budget = dev.budget().map_or(0, |b| b.0);
-        let mut info = HalInfo {
-            uniform_align: 256,
-            max_uniform_block: 65_536,
-            backend: backend_id::D3D11,
-            dialect: dialect::HLSL,
+        let info = HalInfo {
             formats: dev.formats,
-            msaa: 1,
             dpi: shell.map_or_else(win32::system_dpi, |s| s.dpi()),
-            // offscreen too: a badge layer is composed into the retained image's copy either way
-            flags: info_flags::GPU_TIMESTAMPS | info_flags::WINDOW_BADGES | info_flags::WINDOW_LAYERS | info_flags::COMPUTE | info_flags::DRAW_STORAGE_BUFFERS | info_flags::DEVICE_RESET,
-            max_workgroup_size: [1024, 1024, 64],
-            max_workgroup_invocations: 1024,
             storage_formats: (0..format::COUNT).filter(|f| device::dxgi(*f).is_some_and(|fmt| unsafe { dev.device.CheckFormatSupport(fmt.resource) }.unwrap_or(0) & 0x02000000 != 0)).fold(0, |bits, f| bits | (1u64 << f)),
-            max_texture: 16384,
-            max_window: [16384, 16384],
-            max_buffer: (u32::MAX as u64) & !15,
             working_set: budget,
-            ..Default::default()
+            ..info_before_device(shell.is_some())
         };
-        if shell.is_some() {
-            // apps draw their own captions on Windows
-            info.flags |= info_flags::DISPLAY_CLOCK | info_flags::CLIENT_CHROME;
-        }
         crate::gpu_limits::set_max_gpu_buffer_bytes(info.max_buffer);
         crate::gpu_limits::set_gpu_working_set_bytes(info.working_set);
         let mailbox = Mailbox::new(wake.clone());

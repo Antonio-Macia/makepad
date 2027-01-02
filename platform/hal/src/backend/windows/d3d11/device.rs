@@ -354,6 +354,26 @@ pub fn explain_unavailable(detail: &str) {
     }
 }
 
+/// The device a thread is making ahead of the session (`open_ahead`), for the first open to take.
+static AHEAD: Mutex<Option<std::thread::JoinHandle<Result<Arc<Device>, String>>>> = Mutex::new(None);
+
+/// Starts making the device on a thread of its own: loading the driver is most of what a launch
+/// waits for, and it needs nothing of the app. What its result means (the dialog, the refusal) is
+/// decided where it always was, by `D3d11::new`.
+pub fn open_ahead() {
+    let mut ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+    if ahead.is_none() {
+        *ahead = std::thread::Builder::new().name("hal-d3d11-open".into()).spawn(Device::new).ok();
+    }
+}
+
+/// The device of a session that opens: the one `open_ahead` started, waiting for it, or one made
+/// here when nothing was started, its thread died, or an earlier open took it.
+pub fn take_or_new() -> Result<Arc<Device>, String> {
+    let thread = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take();
+    thread.and_then(|t| t.join().ok()).unwrap_or_else(Device::new)
+}
+
 impl Device {
     pub fn new() -> Result<Arc<Device>, String> {
         let force = std::env::var(FORCE_FAIL_ENV).unwrap_or_default();
@@ -636,5 +656,19 @@ mod tests {
         }
         // recovering on a GPU does not take WARP even when the hardware attempts fail
         assert!(Device::build("hardware-video,hardware", true).is_err());
+    }
+
+    /// A session takes the device made ahead, once; the next one makes its own.
+    /// MUTATION declared: `take_or_new` making its own always turns the second assert red.
+    #[test]
+    fn a_session_takes_the_device_made_ahead_once() {
+        let waiting = || super::AHEAD.lock().unwrap().as_ref().map(|t| t.thread().id());
+        super::open_ahead();
+        let first = waiting();
+        super::open_ahead();
+        assert!(first.is_some() && waiting() == first, "a second call starts no other device");
+        assert!(super::take_or_new().is_ok());
+        assert_eq!(waiting(), None, "taken");
+        assert!(super::take_or_new().is_ok(), "made here");
     }
 }

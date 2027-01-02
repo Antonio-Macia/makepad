@@ -404,6 +404,27 @@ impl Cx {
         self.time_repaint_request_at(interval)
     }
 
+    /// Mounts the app (its `script_mod`s and its widget tree) while a thread makes the GPU device,
+    /// where the HAL can (Windows): the two longest waits of a launch at once. `Startup` comes as
+    /// always, once the session is open, and finds the app built.
+    fn hal_mount_ahead(&mut self, req: &OpenReq) {
+        let info = makepad_hal::open_device_ahead(req);
+        if info.backend == makepad_hal::backend_id::NONE {
+            return;
+        }
+        // what `Startup` does before the app exists
+        self.initialize_memory_budget();
+        self.warm_task_pool();
+        // Mounting compiles the draw shaders, for the dialect in here: with none they come out for
+        // Metal and every one fails. `hal_take_info` puts the session's whole answer in its place.
+        self.hal.info = Some(info);
+        // (a mount that panicked is tried again at `Startup`, and contained there as always)
+        self.hal_guarded(true, |cx| {
+            cx.inner_call_event_handler(&Event::AppMount);
+            true
+        });
+    }
+
     fn hal_run(&mut self) {
         let _loop_guard = GLOBAL_UI_PROGRESS.enter_loop();
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -461,6 +482,11 @@ impl Cx {
             windows |= open_flags::WINDOW_MANAGER;
         }
         let req = OpenReq::from_env(app_key(), windows, dpi_hint);
+        // Not when the session may turn out another than asked (hosted, a script, the remote bridge,
+        // a hidden start, a service that falls back to headless): those open in line.
+        if !hosted && windows == 0 && !crate::app_main::outlives_window_manager() {
+            self.hal_mount_ahead(&req);
+        }
         let mut info = hal_open(&req);
         // a service (it outlives the window manager) never depends on a desktop session: with
         // none it may join, it runs headless, without windows or tray, until it starts again
@@ -470,6 +496,7 @@ impl Cx {
         }
         if info.session == 0 {
             crate::error!("hal: the HAL refused to open a session");
+            self.hal.info = None;
             self.hal.hosted.take();
             return;
         }
@@ -1448,5 +1475,31 @@ mod tests {
         assert_eq!(pump(1 + 10 * idle_s, &mut q, &mut store), (EVENT_ARENA_BASE, vec![]), "stays at the base");
         drop(pump);
         assert_eq!(gave_back, [(1 + idle_s, (3 << 20) - EVENT_ARENA_BASE)], "the room above the base goes back (and is logged) once");
+    }
+
+    /// The app is mounted with the dialect its session will compile for, before there is a session;
+    /// a request that opens in line mounts nothing. Starts a real device (WARP will do).
+    /// MUTATIONS declared: not setting `hal.info` before `AppMount` turns the first assert red (its
+    /// shaders came out in Metal and the window empty, in less time); so does not sending it.
+    #[cfg(windows)]
+    #[test]
+    fn an_app_is_mounted_ahead_for_the_dialect_of_its_session() {
+        use crate::{cx::Cx, event::Event};
+        use makepad_hal::{backend_id, dialect, open_flags, OpenReq};
+        use std::{cell::RefCell, rc::Rc};
+        let mounted = |backend, flags| {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let heard = seen.clone();
+            let mut cx = Cx::new(Box::new(move |cx, event| {
+                if let Event::AppMount = event {
+                    heard.borrow_mut().push(cx.hal.info.map_or(dialect::NONE, |i| i.dialect));
+                }
+            }));
+            cx.hal_mount_ahead(&OpenReq { backend, flags, ..Default::default() });
+            seen.take()
+        };
+        assert_eq!(mounted(backend_id::D3D11, 0), [dialect::HLSL]);
+        assert_eq!(mounted(backend_id::D3D11, open_flags::OFFSCREEN_WINDOWS), []);
+        assert_eq!(mounted(backend_id::HEADLESS, 0), []);
     }
 }

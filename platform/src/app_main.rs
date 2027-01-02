@@ -553,9 +553,11 @@ macro_rules! _app_main_event_closure {
         // be released because wasm does not unwind the trapped Rust stack.
         let mut app: Option<$app> = None;
         let mut app_value: Option<$crate::ScriptObjectRef> = None;
+        let mut mounted_ahead = false;
         let mut configure = $crate::app_main_configure($configure);
         Box::new(move |cx: &mut Cx, event: &Event| {
-            if let Event::Startup = event {
+            // The app is built at `Startup`, unless the loop had it built ahead of the session.
+            if matches!(event, Event::AppMount) || (matches!(event, Event::Startup) && !std::mem::take(&mut mounted_ahead)) {
                 // The binary's say before anything of the app runs: what
                 // this build is, as globals on `Cx` the app's `script_mod`
                 // and startup read (`app_main!`'s `configure:` clause).
@@ -577,6 +579,10 @@ macro_rules! _app_main_event_closure {
                 }));
                 $crate::startup_trace("Startup: handler done");
                 cx.start_hot_reload_file_observer_if_requested();
+            }
+            if let Event::AppMount = event {
+                mounted_ahead = true;
+                return;
             }
             if let Event::LiveEdit = event {
                 let style_reload = std::mem::take(&mut cx.pending_style_reload);
@@ -1024,5 +1030,54 @@ mod font_set_macro_compile_test {
         let entries = &source[start..end];
         assert!(entries.contains(["$crate::new_cx", "_with_font_set("].concat().as_str()));
         assert!(!entries.contains(["Cx::", "new("].concat().as_str()));
+    }
+}
+
+/// An app mounted ahead of its session (`Event::AppMount`) is built once and never told.
+#[cfg(test)]
+mod app_mount_test {
+    use crate::*;
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static BUILT: Cell<u32> = const { Cell::new(0) };
+        static HEARD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[derive(Script, ScriptHook)]
+    struct MountedApp {}
+
+    impl AppMain for MountedApp {
+        fn script_mod(_vm: &mut ScriptVm) -> ScriptValue {
+            BUILT.with(|b| b.set(b.get() + 1));
+            NIL
+        }
+
+        fn handle_event(&mut self, _cx: &mut Cx, event: &Event) {
+            HEARD.with(|h| h.borrow_mut().push(event.name().to_string()));
+        }
+    }
+
+    /// How often the app was built, and what it heard, for these events in this order.
+    fn run(events: &[Event]) -> (u32, Vec<String>) {
+        BUILT.with(|b| b.set(0));
+        HEARD.with(|h| h.borrow_mut().clear());
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut closure: Box<dyn FnMut(&mut Cx, &Event)> = crate::_app_main_event_closure!(MountedApp);
+        for event in events {
+            closure(&mut cx, event);
+        }
+        (BUILT.with(Cell::get), HEARD.with(|h| h.borrow().clone()))
+    }
+
+    /// MUTATIONS declared: dropping the `return` at `AppMount` turns the second assert red (the app
+    /// hears it); never setting `mounted_ahead`, the same one (built twice); testing `app.is_none()`
+    /// instead of the flag, the last one (a second run of the closure keeps the old app).
+    #[test]
+    fn an_app_mounted_ahead_is_built_once_and_hears_only_startup() {
+        let started = |n| vec!["Startup".to_string(); n];
+        assert_eq!(run(&[Event::Startup]), (1, started(1)), "in line, as on every other system");
+        assert_eq!(run(&[Event::AppMount, Event::Startup]), (1, started(1)), "ahead");
+        assert_eq!(run(&[Event::Startup, Event::Startup]), (2, started(2)), "a start again builds it again");
     }
 }
