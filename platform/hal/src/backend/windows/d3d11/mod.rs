@@ -145,6 +145,7 @@ impl D3d11 {
                 device::explain_unavailable(e);
             }
         })?;
+        crate::perfil("d3d11: device listo");
         let shell = if flags & open_flags::OFFSCREEN_WINDOWS == 0 {
             let shell = win32::Shared::global();
             shell.start(flags, notify)?;
@@ -152,6 +153,7 @@ impl D3d11 {
         } else {
             None
         };
+        crate::perfil("d3d11: shell win32 lista");
         let budget = dev.budget().map_or(0, |b| b.0);
         let mut info = HalInfo {
             uniform_align: 256,
@@ -178,6 +180,7 @@ impl D3d11 {
         }
         crate::gpu_limits::set_max_gpu_buffer_bytes(info.max_buffer);
         crate::gpu_limits::set_gpu_working_set_bytes(info.working_set);
+        crate::perfil("d3d11: budget e info");
         let mailbox = Mailbox::new(wake.clone());
         let complete = Completion::new(dev.clone(), mailbox.clone())?;
         crate::gpu_prof::set_device(crate::gpu_prof::DeviceInfo {
@@ -192,6 +195,7 @@ impl D3d11 {
         if win32::log_enabled() {
             eprintln!("[hal-d3d11] device on \"{}\": formats {:#x} renderable {:#x} offscreen={}", dev.adapter_name, dev.formats, dev.renderable, shell.is_none());
         }
+        crate::perfil("d3d11: completion");
         Ok(Self {
             leases: leases::Pool::new(dev.clone(), wake.clone()),
             shell,

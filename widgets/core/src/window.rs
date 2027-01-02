@@ -3615,7 +3615,15 @@ impl Widget for Window {
                     // `script_mod` runs, and `Apply::ScriptReapply` does
                     // not re-evaluate them.
                     if old_insets != ev.new_geom.safe_area_insets {
-                        cx.request_live_edit();
+                        let t0 = makepad_platform::makepad_hal::clock_ns();
+                        let nombra = cx.scripts_name_safe_insets();
+                        let us = (makepad_platform::makepad_hal::clock_ns() - t0) / 1000;
+                        makepad_platform::makepad_hal::perfil(&format!("insets {old_insets:?} -> {:?} nombra={nombra} busqueda={us}us", ev.new_geom.safe_area_insets));
+                        if nombra || makepad_platform::makepad_hal::perfil_variante() % 2 == 0 {
+                            cx.request_live_edit();
+                        } else {
+                            cx.redraw_all();
+                        }
                     }
 
                     cx.widget_action(uid, WindowAction::WindowGeomChange(ev.clone()));

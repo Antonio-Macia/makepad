@@ -844,7 +844,9 @@ impl Cx {
                     Self::send_studio_message(crate::studio::AppToStudio::BeforeStartup);
                     self.set_physical_keyboard_state(true);
                 }
+                makepad_hal::perfil("Startup: llega");
                 self.call_event_handler(&Event::Startup);
+                makepad_hal::perfil("Startup: acaba");
                 self.redraw_all();
                 if crate::app_open::shown_for_person() {
                     self.open_for_shown_launch();

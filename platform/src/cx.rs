@@ -1644,6 +1644,8 @@ pub fn startup_trace_first_present() {
         relax_first_present();
         print_first_present(presented_at);
         startup_trace("FIRST PRESENT ON GLASS");
+        makepad_hal::perfil("cristal");
+        if makepad_hal::perfil_variante() >= 5 { makepad_hal::profile::set(true); }
         startup_trace_flush("cumulative at first present");
         crate::restart::first_present();
     }

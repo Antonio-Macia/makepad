@@ -405,6 +405,7 @@ impl Cx {
     }
 
     fn hal_run(&mut self) {
+        makepad_hal::perfil("hal_run: entra");
         let _loop_guard = GLOBAL_UI_PROGRESS.enter_loop();
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         fn termination_requested() -> bool {
@@ -461,7 +462,9 @@ impl Cx {
             windows |= open_flags::WINDOW_MANAGER;
         }
         let req = OpenReq::from_env(app_key(), windows, dpi_hint);
+        makepad_hal::perfil("hal_run: antes de hal_open");
         let mut info = hal_open(&req);
+        makepad_hal::perfil("hal_run: hal_open");
         // a service (it outlives the window manager) never depends on a desktop session: with
         // none it may join, it runs headless, without windows or tray, until it starts again
         if info.session == 0 && crate::app_main::outlives_window_manager() && req.backend != makepad_hal::backend_id::HEADLESS {
@@ -491,6 +494,7 @@ impl Cx {
         let mut busy_from = None;
         #[cfg(target_os = "android")]
         let mut performance_hint = if hosted { None } else { makepad_hal::android::PerformanceHint::for_this_thread(period) };
+        makepad_hal::perfil("hal_run: antes del bucle");
         'turns: loop {
             self.hal_frames_room();
             // A signal raised with no wake to carry it (before the session opened: its wake

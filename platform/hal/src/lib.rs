@@ -59,6 +59,22 @@ pub mod call_scope;
 pub mod completion;
 pub mod confine;
 pub mod desktop_capture;
+/// PERFIL (T7.18, no se integra): `setprop debug.brasa.variante N` / BRASA_VARIANTE.
+pub fn perfil_variante() -> u32 {
+    #[cfg(target_os = "android")]
+    {
+        extern "C" { fn __system_property_get(n: *const std::ffi::c_char, v: *mut u8) -> i32; }
+        let mut v = [0u8; 92];
+        unsafe { __system_property_get(c"debug.brasa.variante".as_ptr(), v.as_mut_ptr()); }
+        return (v[0] as u32).saturating_sub(48);
+    }
+    #[cfg(not(target_os = "android"))]
+    std::env::var("BRASA_VARIANTE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+/// PERFIL: una marca con la hora del reloj monotono, en us.
+pub fn perfil(what: &str) {
+    eprintln!("[perfil] marca {} {what}", clock_ns() / 1000);
+}
 pub mod clock;
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 mod xr_carry;
@@ -773,6 +789,7 @@ impl Hal {
         }
         let mut info = backend_info_of(&*st.backend.as_ref().expect("backend").1);
         st.world.max_texture = info.max_texture;
+        perfil("open_as: backend hecho");
         if req.parent != 0 || req.flags & open_flags::OFFSCREEN_WINDOWS != 0 {
             info.flags &= !info_flags::DIRECT_DISPLAY;
         }

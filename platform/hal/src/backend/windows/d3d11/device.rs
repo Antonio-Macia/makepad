@@ -291,6 +291,7 @@ unsafe fn create_for(
                     String::from_utf16_lossy(&d.Description[..len])
                 })
                 .unwrap_or_default();
+            crate::perfil("device: adaptador elegido");
             let mut flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT.0;
             if attempt == Attempt::HardwareVideo {
                 flags |= D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0;
@@ -364,9 +365,11 @@ impl Device {
     /// test can drive every fallback without touching the process environment.
     fn build(force: &str, hardware_was_up: bool) -> Result<Arc<Device>, String> {
         unsafe {
+            crate::perfil("device: entra");
             let factory = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0), &IDXGIFactory2::IID)
                 .and_then(|raw| IDXGIFactory2::from_raw(raw))
                 .map_err(|e| hr("CreateDXGIFactory2", e))?;
+            crate::perfil("device: fabrica DXGI");
             let mut failures: Vec<String> = Vec::new();
             let mut made = None;
             for &attempt in attempts_for(hardware_was_up) {
@@ -402,6 +405,7 @@ impl Device {
             if attempt != Attempt::Warp {
                 HARDWARE_UP.store(true, Ordering::Release);
             }
+            crate::perfil("device: D3D11CreateDevice");
             let ctx1 = ID3D11DeviceContext1::query(ctx.as_raw()).map_err(|e| hr("ID3D11DeviceContext1 (D3D11.1 runtime)", e))?;
             if let Ok(mt) = ID3D11Multithread::query(ctx.as_raw()) {
                 let _ = mt.SetMultithreadProtected(true);
@@ -471,6 +475,7 @@ impl Device {
                     blendable |= 1 << f;
                 }
             }
+            crate::perfil("device: estados y formatos");
             Ok(Arc::new(Device {
                 device,
                 ctx,

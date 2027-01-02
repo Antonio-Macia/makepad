@@ -193,7 +193,7 @@ pub fn record(metric: Metric, ns: u64) {
     let Some(samples) = guard.as_mut() else { return };
     let i = METRICS.iter().position(|m| *m == metric).unwrap();
     samples.data[activity(now)][i].push((ns / 1000).min(u32::MAX as u64) as u32);
-    if now.saturating_sub(samples.printed) > 5_000_000_000 {
+    if now.saturating_sub(samples.printed) > 2_000_000_000 {
         samples.printed = now;
         eprintln!("{}", report(samples));
     }
