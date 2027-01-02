@@ -206,3 +206,14 @@ Medido con `banco_arranque` y `banco_fluidez` de Brasa en el S9+, recién instal
   (`is_draw_shader_window_ready`); el resto, al salir ese fotograma. Vale para todo lo que usa el HAL; la web no pasa por aquí.
 - Tests: `a_wanted_pipeline_compiles_before_those_queued_ahead_of_it` (sólo Linux/Android, pide un Vulkan de verdad) y
   `a_launch_queues_only_what_its_first_frame_draws_or_asks_about`.
+
+## Los márgenes del sistema sólo repiten `script_mod` si alguien los nombra (02-01-2027)
+
+En Android los márgenes llegan después de `Startup`, y cada cambio repetía todo `script_mod`: 58 ms de cada apertura en el S9+
+(646 → 584, 12 de 12 corridas alternadas; `docs/evidencia/2027-01-02-t718-segunda-ronda/` en Brasa).
+
+- `widgets/core/src/window.rs` (`safe_insets_changed`): si ningún texto del DSL cargado contiene `SAFE_INSET_PAD_`, sólo se redibuja.
+  `Cx::scripts_name_safe_insets` y `ScriptCode::any_text_contains` son la búsqueda (unos 0,4 ms). Un nombre armado a trozos en
+  ejecución no se ve; un comentario que lo nombre cuenta como uso.
+- Tests: `safe_inset_tests` (2), con tres mutaciones rojas. En el S9+, `examples/counter`, que sí lo nombra, sigue apartando su botón
+  de la barra de estado. Girar el S9+ no cambia los márgenes, así que ahí no ahorra nada; con muesca, sin probar.

@@ -793,6 +793,13 @@ impl Cx {
         *pos = self.windows[window_id].remap_dpi_override(*pos);
     }
 
+    /// Whether any loaded script names `mod.widgets.SAFE_INSET_PAD_*`. Only then does a changed
+    /// inset need the scripts run again: nothing else can have baked the old values in. A name
+    /// put together at run time is not seen.
+    pub fn scripts_name_safe_insets(&self) -> bool {
+        self.script_vm.as_ref().is_some_and(|vm| vm.code.any_text_contains("SAFE_INSET_PAD_"))
+    }
+
     pub fn update_safe_inset_script_values(&mut self, insets: crate::event::SafeAreaInsets) {
         use makepad_script::trap::NoTrap;
         let Some(vm) = self.script_vm.as_mut() else {

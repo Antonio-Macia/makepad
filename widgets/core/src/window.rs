@@ -2488,6 +2488,101 @@ fn dock_body(view: &mut View, band: f64) {
     view.set_child_reserve(live_id!(body), reserve);
 }
 
+/// The safe-area insets changed: get them on screen.
+///
+/// Widget definitions that read them as `mod.widgets.SAFE_INSET_PAD_*` baked the old values in
+/// when `script_mod` ran, and `Apply::ScriptReapply` does not evaluate those expressions again:
+/// only a `script_mod` re-run does. On Android the insets arrive after startup, so that re-run is
+/// part of every launch (58 ms on a Galaxy S9+): an app whose scripts never name them only draws
+/// again, which is all a widget that reads them from the window's geometry needs.
+fn safe_insets_changed(cx: &mut Cx) {
+    if cx.scripts_name_safe_insets() {
+        cx.request_live_edit();
+    } else {
+        cx.redraw_all();
+    }
+}
+
+#[cfg(test)]
+mod safe_inset_tests {
+    //! Mutations run against these (2027-01-02), each red: `scripts_name_safe_insets` always
+    //! true, always false, and the `redraw_all` taken out.
+    use super::*;
+
+    fn insets(top: f64) -> SafeAreaInsets {
+        SafeAreaInsets { top, ..Default::default() }
+    }
+
+    /// A window of `cx` told that its insets are now `top`, as Android does after startup.
+    fn tell(cx: &mut Cx, window: &mut Window, top: f64) {
+        let window_id = window.window.handle.window_id();
+        let old_geom = cx.windows[window_id].window_geom.clone();
+        let new_geom = WindowGeom {
+            inner_size: dvec2(400.0, 800.0),
+            safe_area_insets: insets(top),
+            ..old_geom.clone()
+        };
+        cx.windows[window_id].window_geom = new_geom.clone();
+        cx.new_draw_event = Default::default();
+        cx.pending_live_edit_request = false;
+        window.handle_event(
+            cx,
+            &Event::WindowGeomChange(WindowGeomChangeEvent { window_id, old_geom, new_geom }),
+            &mut Scope::empty(),
+        );
+    }
+
+    fn cx() -> Cx {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        cx.with_vm(crate::script_mod);
+        let _ = crate::makepad_draw::makepad_platform::shader_error::take();
+        cx
+    }
+
+    fn window(cx: &mut Cx, source: fn(&mut ScriptVm) -> ScriptValue) -> Window {
+        cx.with_vm(|vm| {
+            let source = source(vm);
+            let window = Window::script_from_value(vm, source);
+            assert!(vm.take_errors().is_empty(), "the window did not build");
+            window
+        })
+    }
+
+    /// No script names the keys (the stock widgets must not either, or no app would be spared):
+    /// the scripts stay as they ran, and the window draws again.
+    #[test]
+    fn insets_no_script_names_only_draw_again() {
+        let mut cx = cx();
+        let mut window = window(&mut cx, |vm| crate::script_eval!(vm, {
+            use mod.prelude.widgets.*
+            use mod.widgets.*
+            Window{body +: {padding: 8}}
+        }));
+        tell(&mut cx, &mut window, 24.0);
+        assert!(!cx.pending_live_edit_request, "the scripts run again for nobody");
+        assert!(cx.new_draw_event.redraw_all, "the new insets are not drawn");
+        assert_eq!(cx.display_context.safe_area_insets, insets(24.0));
+    }
+
+    /// A script that names one is run again, on every change: the value it baked in is old.
+    #[test]
+    fn insets_a_script_names_run_the_scripts_again() {
+        let mut cx = cx();
+        let mut window = window(&mut cx, |vm| crate::script_eval!(vm, {
+            use mod.prelude.widgets.*
+            use mod.widgets.*
+            Window{body +: {padding: Inset{top: mod.widgets.SAFE_INSET_PAD_TOP}}}
+        }));
+        for top in [24.0, 0.0] {
+            tell(&mut cx, &mut window, top);
+            assert!(cx.pending_live_edit_request, "the padding keeps the insets before {top}");
+        }
+        // and the same insets again are no change
+        tell(&mut cx, &mut window, 0.0);
+        assert!(!cx.pending_live_edit_request);
+    }
+}
+
 #[cfg(test)]
 mod dock_tests {
     //! The window's view on its own, laid out the way `Window::draw_walk`
@@ -3607,15 +3702,8 @@ impl Widget for Window {
                         }
                     }
 
-                    // If safe area insets changed, request a `script_mod`
-                    // re-run so widget definitions that reference these
-                    // primitives via `mod.widgets.SAFE_INSET_PAD_*` get the
-                    // new values re-baked. `request_script_reapply` would
-                    // not work here: those expressions are evaluated when
-                    // `script_mod` runs, and `Apply::ScriptReapply` does
-                    // not re-evaluate them.
                     if old_insets != ev.new_geom.safe_area_insets {
-                        cx.request_live_edit();
+                        safe_insets_changed(cx);
                     }
 
                     cx.widget_action(uid, WindowAction::WindowGeomChange(ev.clone()));
