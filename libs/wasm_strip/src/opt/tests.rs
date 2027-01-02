@@ -472,3 +472,48 @@ fn waits_answer_at_once_where_a_thread_may_not_block() {
     let plain = optimize(&Wasm::new(&[(&[], &[I32])]).memory(1, None, false).func(0, &[], &konst(0)).finish(), &only(|_| {}));
     assert!(plain.exports.is_empty() && plain.globals.is_empty());
 }
+
+/// MUTATION declared: without the check in `optimize` the stripped module is packed as if all went
+/// well (nothing cut, its table pruned) and the last assert turns red.
+#[test]
+fn registered_modules_need_the_names_of_their_functions() {
+    let module = |named: bool| {
+        let mut m = Wasm::new(&[(&[I32], &[])]);
+        m.func(0, &[], &[]).func(0, &[], &[])
+            .func(0, &[], &[0x20, 0, 0x10, 0, 0x20, 0, 0x10, 1]).export("run", 0, 2);
+        if named {
+            m.name(0, "_RNvNtCs1_3app4used10script_mod").name(1, "_RNvNtCs1_3app4idle10script_mod");
+        }
+        m.finish()
+    };
+    let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    let modules = units::ModuleUse { registered: set(&["app::used", "app::idle"]), used: set(&["app::used"]) };
+    let opts = OptimizeOptions { modules: Some(modules), ..only(|_| {}) };
+    let (_, report) = wasm_optimize_checked(&module(true), &opts).unwrap();
+    assert!(report.units.unwrap().starts_with("units: 1 of 2 stripped"));
+    assert!(wasm_optimize_checked(&module(false), &opts).unwrap_err().contains("names stripped"));
+}
+
+/// A `const STEPS: &[(&str, fn())]` in the data (makepad_draw's `SCRIPT_MOD_STEPS`): code names the
+/// array, and only its words name the functions. All of them are still called after the strip.
+/// MUTATION declared: pruning the table in a registration strip too turns this red (the second
+/// entry's function, past the array's first 16 bytes, became a trap: the app died mounting).
+#[test]
+fn a_registration_strip_keeps_functions_only_the_data_names() {
+    let text = "a Splash source of an app that nobody ever used, long enough to be taken for text.....";
+    let steps: Vec<u8> = [2048u32, 5, 1, 2048, 5, 2].iter().flat_map(|w| w.to_le_bytes()).collect();
+    let bytes = Wasm::new(&[(&[I32], &[])])
+        .memory(1, None, false).export("memory", 2, 0).table(4).elem(&[0, 1, 2])
+        .func(0, &[], &[konst(3000), vec![0x24, 0]].concat())
+        .func(0, &[], &[konst(11), vec![0x24, 0]].concat())
+        .func(0, &[], &[konst(22), vec![0x24, 0]].concat())
+        .func(0, &[], &[vec![0x20, 0, 0x10, 4, 0x20, 0, 0x20, 0], op(0x28, 2), binary::uint(1024), vec![0x11, 0, 0]].concat())
+        .export("run", 0, 3)
+        .func(0, &[], &[konst(4096), vec![0x24, 0]].concat()).name(4, "_RNvNtCs1_3app4idle10script_mod")
+        .global(0).data(Some(1024), &steps).data(Some(2048), b"steps").data(Some(4096), text.as_bytes()).finish();
+    let modules = units::ModuleUse { registered: std::iter::once("app::idle".to_string()).collect(), ..Default::default() };
+    let module = optimize(&bytes, &OptimizeOptions { modules: Some(modules), ..only(|_| {}) });
+    let sets = |v: i32| module.funcs.iter().any(|f| f.body.contains(&Instr::I32Const(v)));
+    assert!(sets(11) && sets(22), "a step of the array is gone");
+    assert!(!sets(4096), "the unused registration stays");
+}

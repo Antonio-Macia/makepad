@@ -814,6 +814,12 @@ pub fn build(config: WasmConfig, args: &[String]) -> Result<WasmBuildResult, Str
     if profile == "small" && config.strip {
         env.push(("CARGO_PROFILE_SMALL_STRIP", "none"));
     }
+    // `--pack` finds the script modules by their function names and `--keep-names` keeps them: an
+    // app whose own profile says `strip = true` would link a wasm without any.
+    let keep_link_names = format!("CARGO_PROFILE_{}_STRIP", profile.to_uppercase().replace('-', "_"));
+    if config.pack.is_some() || config.keep_names {
+        env.push((keep_link_names.as_str(), "none"));
+    }
     // If a caller explicitly uses profile.small with `--no-threads`, disable LTO: it is known
     // to miscompile the script VM in wasm.
     if profile == "small" && !config.threads {
@@ -1119,7 +1125,7 @@ pub fn build(config: WasmConfig, args: &[String]) -> Result<WasmBuildResult, Str
     // `--pack`: the registrations of the script modules the run never used
     // go, with what only they reached.
     if let Some((_, manifest, _, _)) = &collected {
-        if let Some(stripped) = super::pack::strip_modules(&data, manifest, &mut pack_report)? {
+        if let Some(stripped) = super::pack::strip_modules(&data, manifest, config.keep_names, &mut pack_report)? {
             data = stripped;
         }
     }

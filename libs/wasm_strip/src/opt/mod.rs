@@ -208,6 +208,13 @@ pub fn wasm_optimize_checked(
         (None, Some(modules)) => Some(units::plan_modules(&module, modules, &opts.keep_units)),
         (None, None) => None,
     };
+    // Every registered module goes by its function's name. With none found there is nothing to
+    // strip and what follows a strip would still run: say so instead.
+    if let (None, Some(modules), Some(plan)) = (&opts.coverage, &opts.modules, &plan) {
+        if plan.units.is_empty() && !modules.registered.is_empty() {
+            return Err(format!("none of the {} registered script modules has a named function: was the wasm linked with its names stripped (`strip` in the app's profile)?", modules.registered.len()));
+        }
+    }
     if let Some(mut plan) = plan {
         plan.prune_exported_table = opts.prune_exported_table;
         let cleared = std::cell::Cell::new(0);

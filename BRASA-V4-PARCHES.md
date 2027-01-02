@@ -233,3 +233,15 @@ Aprobado por Antonio. `banco_arranque` de Brasa, Quadro P2200, 10 parejas altern
 - Una app que lea `gpu_info` **dentro de `script_mod`** o al construirse ve los valores por defecto; en `Startup` ya están.
 - Tests: `a_session_takes_the_device_made_ahead_once`, `an_app_is_mounted_ahead_for_the_dialect_of_its_session`,
   `an_app_mounted_ahead_is_built_once_and_hears_only_startup`; seis mutaciones, las seis rojas.
+
+## `cargo makepad wasm --pack` con Brasa: el wasm moría al montar (02-01-2027)
+
+Visto con nombres en Chrome de escritorio (`docs/evidencia/2027-01-02-t718-web-pack/` en Brasa). Eran dos fallos, uno tapando al otro:
+
+- **No se recortaba ningún módulo, y no lo decía.** Los módulos se buscan por el nombre de su función y Brasa enlaza con `strip = true`.
+  `compile.rs`: con `--pack` o `--keep-names` se enlaza siempre con nombres; `wasm_strip/src/opt/mod.rs`: si no encuentra ninguno, falla y dice
+  por qué; `pack.rs`: `--keep-names` ya no los pierde en el recorte. Esto no está en `upstream/work` (02-01-2027).
+- **La poda de la tabla de funciones mataba funciones vivas**: de un array en los datos (`makepad_draw::SCRIPT_MOD_STEPS`) sólo miraba los
+  primeros 16 bytes, y la app caía en `theme_mod`. `units.rs` (`registration_only`) es el arreglo de `upstream/work`, que llegó a lo mismo
+  por su cuenta; **se borra cuando la base lo traiga**. De paso, el recorte baja de más de 6 minutos a 10 segundos.
+- Tests: `registered_modules_need_the_names_of_their_functions`, `a_registration_strip_keeps_functions_only_the_data_names`; dos mutaciones rojas.
